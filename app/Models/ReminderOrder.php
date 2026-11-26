@@ -16,6 +16,7 @@ class ReminderOrder extends Model
     protected $fillable = [
         'order_date',
         'amount',
+        'amount_currency',
         'currency_id',
         'comment',
         'debit_account_id',
@@ -29,6 +30,7 @@ class ReminderOrder extends Model
     protected $casts = [
         'order_date' => 'date',
         'amount' => 'decimal:2',
+        'amount_currency' => 'decimal:2',
         'is_draft' => 'boolean',
     ];
     public function currency(): BelongsTo

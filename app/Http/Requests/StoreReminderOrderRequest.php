@@ -2,10 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\ValidatesReminderOrderAccounts;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class StoreReminderOrderRequest extends FormRequest
 {
+    use ValidatesReminderOrderAccounts;
+
     /**
      * Determine if the user is authorized to make this request.
      *
@@ -25,8 +29,8 @@ class StoreReminderOrderRequest extends FormRequest
     {
         return [
             'order_date'       => 'date',
-            'amount'           => 'required|numeric|min:0',
-            'currency_id'      => 'nullable|exists:currencies,id',
+            'amount'           => 'required|numeric|gt:0',
+            'amount_currency'  => 'nullable|numeric|gt:0',
             'comment'          => 'nullable|string|max:1000',
             'debit_account_id' => 'nullable|exists:chart_of_accounts,id',
             'debit_partner_id' => 'nullable|exists:clients,id',
@@ -35,13 +39,25 @@ class StoreReminderOrderRequest extends FormRequest
             'is_draft'         => 'boolean',
         ];
     }
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator) {
+            $debit  = $this->input('debit_account_id') ? (int) $this->input('debit_account_id') : null;
+            $credit = $this->input('credit_account_id') ? (int) $this->input('credit_account_id') : null;
+
+            $this->requireBothAccountsUnlessOffBalance($validator, $debit, $credit);
+            $this->validateReminderOrderCurrency($validator, $debit, $credit, $this->input('amount_currency'));
+        });
+    }
+
     public function messages(): array
     {
         return [
             'order_date.date'            => 'Օրդերի ամսաթիվը պետք է լինի ճիշտ ձևաչափով (ՏՏՏՏ-ԱԱ-ՕՕ)։',
             'amount.numeric'             => 'Գումարը պետք է լինի թիվ։',
-            'amount.min'                 => 'Գումարը չի կարող լինել բացասական։',
-            'currency_id.exists'         => 'Ընտրված արժույթը գոյություն չունի։',
+            'amount.gt'                  => 'Գումարը պետք է լինի 0-ից մեծ։',
+            'amount_currency.numeric'    => 'Արտարժույթով գումարը պետք է լինի թիվ։',
+            'amount_currency.gt'         => 'Արտարժույթով գումարը պետք է լինի 0-ից մեծ։',
             'comment.string'             => 'Մեկնաբանությունը պետք է լինի տեքստ։',
             'comment.max'                => 'Մեկնաբանությունը չի կարող գերազանցել 1000 նիշ։',
             'debit_account_id.exists'    => 'Դեբետ հաշիվը սխալ է։',

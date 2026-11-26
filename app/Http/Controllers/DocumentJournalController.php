@@ -8,6 +8,8 @@ use App\Models\Client;
 use App\Models\DocumentJournal;
 use App\Models\LoanNdm;
 use App\Models\ReminderOrder;
+use App\Services\ReminderOrderCurrency;
+use Illuminate\Validation\ValidationException;
 use App\Services\ActivityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,6 +65,10 @@ class DocumentJournalController
 
         $query = DocumentJournal::with([
             'currency:id,code',
+            'debitAccount:id,code,currency_id',
+            'debitAccount.currency:id,code',
+            'creditAccount:id,code,currency_id',
+            'creditAccount.currency:id,code',
             'debitPartner:id,type,name,surname,company_name,social_card_number,tax_number',
             'creditPartner:id,type,name,surname,company_name,social_card_number,tax_number',
             'user:id,name,surname',
@@ -140,6 +146,11 @@ class DocumentJournalController
                 'credit_account_id'    => $j->credit_account_id,
                 'debit_account_code'  => $j->debitAccount?->code,
                 'credit_account_code' => $j->creditAccount?->code,
+                'amount_foreign'      => $j->amount_currency,
+                'debit_account_currency_id'    => $j->debitAccount ? ($j->debitAccount->currency_id ?? 1) : null,
+                'debit_account_currency_code'  => $j->debitAccount ? ($j->debitAccount->currency?->code ?? 'AMD') : null,
+                'credit_account_currency_id'   => $j->creditAccount ? ($j->creditAccount->currency_id ?? 1) : null,
+                'credit_account_currency_code' => $j->creditAccount ? ($j->creditAccount->currency?->code ?? 'AMD') : null,
                 'debit_partner_id'    => $j->debit_partner_id,
                 'debit_partner_code'  => $partnerCode,
                 'debit_partner_name'  => $partnerName,
@@ -182,6 +193,10 @@ class DocumentJournalController
     {
         $j = DocumentJournal::with([
             'currency:id,code',
+            'debitAccount:id,code,currency_id',
+            'debitAccount.currency:id,code',
+            'creditAccount:id,code,currency_id',
+            'creditAccount.currency:id,code',
             'debitPartner:id,type,name,surname,company_name,social_card_number,tax_number',
             'user:id,name,surname',
         ])->findOrFail($id);
@@ -208,6 +223,15 @@ class DocumentJournalController
             'amount_currency'     => $j->currency?->code,
             'amount_currency_id'  => $j->currency_id,
             'amount_amd'          => $j->amount_amd,
+            'amount_foreign'      => $j->amount_currency,
+            'debit_account_id'    => $j->debit_account_id,
+            'credit_account_id'   => $j->credit_account_id,
+            'debit_account_code'  => $j->debitAccount?->code,
+            'credit_account_code' => $j->creditAccount?->code,
+            'debit_account_currency_id'    => $j->debitAccount ? ($j->debitAccount->currency_id ?? 1) : null,
+            'debit_account_currency_code'  => $j->debitAccount ? ($j->debitAccount->currency?->code ?? 'AMD') : null,
+            'credit_account_currency_id'   => $j->creditAccount ? ($j->creditAccount->currency_id ?? 1) : null,
+            'credit_account_currency_code' => $j->creditAccount ? ($j->creditAccount->currency?->code ?? 'AMD') : null,
             'debit_partner_code'  => $partnerCode,
             'debit_partner_name'  => $partnerName,
             'comment'             => $j->comment,
@@ -354,15 +378,44 @@ class DocumentJournalController
              'user_id'         => ['sometimes','nullable','integer','exists:users,id'],
         ]);
 
+        $journal->loadMissing('journalable');
+        $source = $journal->journalable;
+
+        // Memorial orders: currencies follow the accounts (per side), never a client currency_id.
+        $orderCurrency = null;
+        if ($source instanceof ReminderOrder) {
+            unset($data['currency_id']);
+            if (array_key_exists('amount_currency', $data) && is_numeric($data['amount_currency'])
+                && (float) $data['amount_currency'] == 0.0) {
+                $data['amount_currency'] = null;
+            }
+
+            $debitId  = array_key_exists('debit_account_id', $data) ? $data['debit_account_id'] : $source->debit_account_id;
+            $creditId = array_key_exists('credit_account_id', $data) ? $data['credit_account_id'] : $source->credit_account_id;
+            $amountCurrency = array_key_exists('amount_currency', $data) ? $data['amount_currency'] : $source->amount_currency;
+            $debitId  = $debitId ? (int) $debitId : null;
+            $creditId = $creditId ? (int) $creditId : null;
+
+            $errors = ReminderOrderCurrency::errors($debitId, $creditId, $amountCurrency);
+            if (array_key_exists('amount_amd', $data) && (!is_numeric($data['amount_amd']) || (float) $data['amount_amd'] <= 0)) {
+                $errors['amount_amd'] = 'Գումարը պետք է լինի 0-ից մեծ։';
+            }
+            if ($errors) {
+                throw ValidationException::withMessages($errors);
+            }
+
+            $orderCurrency = ReminderOrderCurrency::resolve($debitId, $creditId);
+            $foreignAmount = ReminderOrderCurrency::foreignAmount($orderCurrency, $amountCurrency);
+            $data['currency_id']     = ReminderOrderCurrency::orderCurrencyId($orderCurrency);
+            $data['amount_currency'] = $foreignAmount ?? 0;
+        }
+
         DB::beginTransaction();
         try {
             $originalType = $journal->document_type;
 
             $journal->fill($data);
             $journal->save();
-
-            $journal->loadMissing('journalable');
-            $source = $journal->journalable;
 
             // Many rows share a LoanNdm/parent journal as journalable; only the row that
             // represents the source record itself may write back to it.
@@ -388,6 +441,8 @@ class DocumentJournalController
                     'credit_account_id' => 'credit_account_id',
                     'credit_partner_id' => 'credit_partner_id',
                 ]);
+                // The journal row stores 0 for "no foreign amount"; the order stores null.
+                $source->amount_currency = $orderCurrency['foreign_currency_id'] ? $data['amount_currency'] : null;
                 $source->save();
 
                 // Keep the ledger rows in step with the journal row.
@@ -399,10 +454,10 @@ class DocumentJournalController
                         $txData[$col] = $data[$col];
                     }
                 }
-                if (array_key_exists('currency_id', $data)) {
-                    $txData['debit_currency_id']  = $data['currency_id'];
-                    $txData['credit_currency_id'] = $data['currency_id'];
-                }
+                $txData['debit_currency_id']  = $orderCurrency['debit_currency_id'];
+                $txData['credit_currency_id'] = $orderCurrency['credit_currency_id'];
+                $txData['amount_currency']    = $data['amount_currency'];
+                $txData['amount_currency_id'] = $orderCurrency['foreign_currency_id'];
                 if (array_key_exists('debit_account_id', $data) || array_key_exists('credit_account_id', $data)) {
                     $type = $source->resolveDocumentType();
                     if ($journal->document_type !== $type) {

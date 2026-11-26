@@ -8,6 +8,7 @@ use App\Models\ChartOfAccount;
 use App\Models\DocumentJournal;
 use App\Models\ReminderOrder;
 use App\Models\Transaction;
+use App\Services\ReminderOrderCurrency;
 use App\Traits\CalculationTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +41,12 @@ class ReminderOrderController
     {
         $validated = $request->validated();
 
-        DB::transaction(function () use ($validated) {
+        $currency = ReminderOrderCurrency::resolve(
+            isset($validated['debit_account_id']) ? (int) $validated['debit_account_id'] : null,
+            isset($validated['credit_account_id']) ? (int) $validated['credit_account_id'] : null,
+        );
+
+        DB::transaction(function () use ($validated, $currency) {
             // Lock the newest row so concurrent requests can't hand out the same number.
             $lastNum = ReminderOrder::withTrashed()->lockForUpdate()->orderByDesc('id')->value('num');
             $lastNumber = $lastNum ? (int) preg_replace('/\D/', '', $lastNum) : 0;
@@ -48,7 +54,8 @@ class ReminderOrderController
             $reminderOrder = ReminderOrder::create([
                 'order_date'        => $validated['order_date'] ?? null,
                 'amount'            => $validated['amount'],
-                'currency_id'       => $validated['currency_id'] ?? 1,
+                'amount_currency'   => ReminderOrderCurrency::foreignAmount($currency, $validated['amount_currency'] ?? null),
+                'currency_id'       => ReminderOrderCurrency::orderCurrencyId($currency),
                 'comment'           => $validated['comment'] ?? null,
                 'debit_account_id'  => $validated['debit_account_id'] ?? null,
                 'debit_partner_id'  => $validated['debit_partner_id'] ?? null,
@@ -68,8 +75,9 @@ class ReminderOrderController
                 'debit_partner_id'    => $reminderOrder->debit_partner_id,
                 'credit_account_id'   => $reminderOrder->credit_account_id,
                 'credit_partner_id'   => $reminderOrder->credit_partner_id,
+                'currency_id'         => $reminderOrder->currency_id,
                 'amount_amd'          => $reminderOrder->amount,
-                'amount_currency'     => 0,
+                'amount_currency'     => $reminderOrder->amount_currency ?? 0,
                 'comment'             => $reminderOrder->comment,
                 'user_id'             => auth()->id(),
                 'journalable_type'    => ReminderOrder::class,
@@ -82,13 +90,13 @@ class ReminderOrderController
                 'document_type'       => $documentType,
                 'debit_account_id'    => $reminderOrder->debit_account_id,
                 'debit_partner_id'    => $reminderOrder->debit_partner_id,
-                'debit_currency_id'   => $reminderOrder->currency_id,
+                'debit_currency_id'   => $currency['debit_currency_id'],
                 'credit_account_id'   => $reminderOrder->credit_account_id,
                 'credit_partner_id'   => $reminderOrder->credit_partner_id,
-                'credit_currency_id'  => $reminderOrder->currency_id,
+                'credit_currency_id'  => $currency['credit_currency_id'],
                 'amount_amd'          => $reminderOrder->amount,
-                'amount_currency'     => 0,
-                'amount_currency_id'  => null,
+                'amount_currency'     => $reminderOrder->amount_currency ?? 0,
+                'amount_currency_id'  => $currency['foreign_currency_id'],
                 'comment'             => $reminderOrder->comment,
                 'user_id'             => auth()->id(),
                 'is_system'           => false,
@@ -107,7 +115,16 @@ class ReminderOrderController
         $validated = $request->validated();
 
         return DB::transaction(function () use ($reminderOrder, $validated) {
-            $reminderOrder->update($validated);
+            $reminderOrder->fill($validated);
+
+            // Currencies always follow the order's accounts; any client currency_id is ignored.
+            $currency = ReminderOrderCurrency::resolve(
+                $reminderOrder->debit_account_id ? (int) $reminderOrder->debit_account_id : null,
+                $reminderOrder->credit_account_id ? (int) $reminderOrder->credit_account_id : null,
+            );
+            $reminderOrder->currency_id     = ReminderOrderCurrency::orderCurrencyId($currency);
+            $reminderOrder->amount_currency = ReminderOrderCurrency::foreignAmount($currency, $reminderOrder->amount_currency);
+            $reminderOrder->save();
 
             $documentJournal = DocumentJournal::where('journalable_type', ReminderOrder::class)
                 ->where('journalable_id', $reminderOrder->id)
@@ -124,7 +141,9 @@ class ReminderOrderController
                     'debit_partner_id'  => $reminderOrder->debit_partner_id,
                     'credit_account_id' => $reminderOrder->credit_account_id,
                     'credit_partner_id' => $reminderOrder->credit_partner_id,
+                    'currency_id'       => $reminderOrder->currency_id,
                     'amount_amd'        => $reminderOrder->amount,
+                    'amount_currency'   => $reminderOrder->amount_currency ?? 0,
                     'comment'           => $reminderOrder->comment,
                 ]);
 
@@ -134,11 +153,13 @@ class ReminderOrderController
                     'document_type'      => $documentType,
                     'debit_account_id'   => $reminderOrder->debit_account_id,
                     'debit_partner_id'   => $reminderOrder->debit_partner_id,
-                    'debit_currency_id'  => $reminderOrder->currency_id,
+                    'debit_currency_id'  => $currency['debit_currency_id'],
                     'credit_account_id'  => $reminderOrder->credit_account_id,
                     'credit_partner_id'  => $reminderOrder->credit_partner_id,
-                    'credit_currency_id' => $reminderOrder->currency_id,
+                    'credit_currency_id' => $currency['credit_currency_id'],
                     'amount_amd'         => $reminderOrder->amount,
+                    'amount_currency'    => $reminderOrder->amount_currency ?? 0,
+                    'amount_currency_id' => $currency['foreign_currency_id'],
                     'comment'            => $reminderOrder->comment,
                 ]);
             }
