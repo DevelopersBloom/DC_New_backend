@@ -43,9 +43,9 @@ trait ValidatesReminderOrderAccounts
     }
 
     /**
-     * An order between an AMD account and a foreign-currency account needs the
-     * foreign amount; an AMD-only order must not carry one; two foreign accounts
-     * are not supported yet.
+     * An order with a foreign-currency account (against AMD or the same foreign
+     * currency) needs the foreign amount; an AMD-only order must not carry one;
+     * two different foreign currencies are not supported yet.
      */
     protected function validateReminderOrderCurrency(Validator $validator, ?int $debitId, ?int $creditId, $amountCurrency): void
     {
