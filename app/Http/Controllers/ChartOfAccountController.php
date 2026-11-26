@@ -22,8 +22,9 @@ class ChartOfAccountController
     public function index1(): JsonResponse
     {
         $accounts = ChartOfAccount::query()
-            ->select('id','parent_id','name','code','type','income_expense')
+            ->select('id','parent_id','name','code','type','income_expense','currency_id')
             ->whereNull('parent_id')
+            ->with('currency:id,code')
             ->with('childrenRecursive')
             ->get();
 
@@ -32,8 +33,9 @@ class ChartOfAccountController
     public function index(): JsonResponse
     {
         $accounts = ChartOfAccount::query()
-            ->select('id','parent_id','name','code','type','income_expense','risk_weight')
+            ->select('id','parent_id','name','code','type','income_expense','risk_weight','currency_id')
             ->whereNull('parent_id')
+            ->with('currency:id,code')
             ->get();
 
         return response()->json($accounts);
@@ -44,10 +46,11 @@ class ChartOfAccountController
         $parentId = $request->query('id');
 
         $account = ChartOfAccount::query()
-            ->select('id','parent_id','name','code','type','income_expense','risk_weight')
+            ->select('id','parent_id','name','code','type','income_expense','risk_weight','currency_id')
             ->where('id', $parentId)
             ->with(['children' => function($q) {
-                $q->select('id','parent_id','name','code','type','income_expense','risk_weight');
+                $q->select('id','parent_id','name','code','type','income_expense','risk_weight','currency_id')
+                    ->with('currency:id,code');
             }])
             ->first();
 
@@ -59,7 +62,7 @@ class ChartOfAccountController
     }
     public function show($id)
     {
-        return ChartOfAccount::with('children')->findOrFail($id);
+        return ChartOfAccount::with(['currency:id,code', 'children.currency:id,code'])->findOrFail($id);
     }
 
     public function store(StoreChartOfAccountRequest $request)
@@ -79,7 +82,7 @@ class ChartOfAccountController
             'name'           => 'required|string|max:255',
             'type'           => 'required|in:active,passive,equity,income,expense,off_balance',
 //            'is_accumulative'=> 'boolean',
-//            'currency_id'    => 'nullable|exists:currencies,id',
+            'currency_id'    => 'nullable|integer|exists:currencies,id',
             'parent_id'      => 'nullable|exists:chart_of_accounts,id',
             'income_expense' => 'nullable|string',
             'risk_weight' => 'nullable|numeric'
@@ -123,7 +126,8 @@ class ChartOfAccountController
         $perPage = 15;
 
         $query = ChartOfAccount::query()
-            ->select('id', 'parent_id', 'code', 'name', 'type')
+            ->select('id', 'parent_id', 'code', 'name', 'type', 'currency_id')
+            ->with('currency:id,code')
             ->orderBy('code');
 
         if ($search) {

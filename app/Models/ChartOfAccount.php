@@ -22,7 +22,7 @@ class ChartOfAccount extends Model
         'name',
         'type',
 //        'is_accumulative',
-//        'currency_id',
+        'currency_id',
 //        'is_partner_accounting',
         'parent_id',
         'description',
@@ -52,8 +52,8 @@ class ChartOfAccount extends Model
     public function childrenRecursive()
     {
         return $this->children()
-            ->select('id', 'parent_id', 'code', 'name','type')
-            ->with('childrenRecursive');
+            ->select('id', 'parent_id', 'code', 'name', 'type', 'currency_id')
+            ->with(['currency:id,code', 'childrenRecursive']);
     }
     public function scopeCodeContains($query, string $term)
     {

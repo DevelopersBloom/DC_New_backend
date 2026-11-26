@@ -17,6 +17,16 @@ class StoreChartOfAccountRequest extends FormRequest
     }
 
     /**
+     * A missing or empty currency means AMD (id 1).
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('currency_id') === null || $this->input('currency_id') === '') {
+            $this->merge(['currency_id' => 1]);
+        }
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * @return array<string, mixed>
@@ -26,7 +36,8 @@ class StoreChartOfAccountRequest extends FormRequest
         return [
             'code'      => 'required|string|max:20|unique:chart_of_accounts,code',
             'name'      => 'required|string|max:255',
-            'type'      => 'required|in:active,passive,active-passive,off-balance',
+            'type'      => 'required|in:active,passive,equity,income,expense,off_balance',
+            'currency_id' => 'nullable|integer|exists:currencies,id',
             'parent_id' => 'nullable|exists:chart_of_accounts,id',
             'income_expense' => 'nullable|string',
             'risk_weight' => 'nullable|numeric',
@@ -45,7 +56,10 @@ class StoreChartOfAccountRequest extends FormRequest
             'name.max'        => 'Հաշվի անվանումը չի կարող անցնել 255 նիշը։',
 
             'type.required'   => 'Հաշվի տեսակը պարտադիր է։',
-            'type.in'         => 'Հաշվի տեսակը պետք է լինի՝ active, passive, active-passive կամ off-balance։',
+            'type.in'         => 'Հաշվի տեսակը պետք է լինի՝ active, passive, equity, income, expense կամ off_balance։',
+
+            'currency_id.integer' => 'Արժույթը սխալ է։',
+            'currency_id.exists'  => 'Ընտրված արժույթը գոյություն չունի։',
 
             'parent_id.exists' => 'Ընտրված ծնող հաշիվը գոյություն չունի։',
         ];
