@@ -40,6 +40,7 @@ class TransactionController
             'document_number'    => 'document_number',
             'document_type'      => 'document_type',
             'amount_amd'         => 'amount_amd',
+            'amount_foreign'     => 'amount_currency',
             'comment'            => 'comment',
             'disbursement_date'  => 'created_at',
             'debit_partner_name' => 'debit_partner_id',
@@ -65,8 +66,10 @@ class TransactionController
             'created_at',
         ])
             ->with([
-                'debitAccount:id,code,name',
-                'creditAccount:id,code,name',
+                'debitAccount:id,code,name,currency_id',
+                'debitAccount.currency:id,code',
+                'creditAccount:id,code,name,currency_id',
+                'creditAccount.currency:id,code',
                 'currency:id,code',
                 'user:id,name,surname',
                 'debitPartner:id,type,name,surname,company_name,tax_number,social_card_number',
@@ -124,15 +127,20 @@ class TransactionController
         // Flat display fields next to the relations the old payload already carried.
         $page->getCollection()->transform(function (DocumentJournal $j) {
             $row = $j->toArray();
-            $currencyCode = $j->currency?->code ?? 'AMD';
 
             $row['debit_partner_name']  = $this->partnerDisplayName($j->debitPartner);
             $row['debit_partner_code']  = $this->partnerCode($j->debitPartner);
             $row['credit_partner_name'] = $this->partnerDisplayName($j->creditPartner);
             $row['credit_partner_code'] = $this->partnerCode($j->creditPartner);
-            // A journal row has a single currency, shared by both sides.
-            $row['debit_currency_code']  = $currencyCode;
-            $row['credit_currency_code'] = $currencyCode;
+            // Each side is in its own account's currency (an account without one is AMD),
+            // e.g. a memorial order Dr 102104 (USD) / Cr 102101 (AMD).
+            $row['debit_currency_code']  = $j->debitAccount ? ($j->debitAccount->currency?->code ?? 'AMD') : null;
+            $row['credit_currency_code'] = $j->creditAccount ? ($j->creditAccount->currency?->code ?? 'AMD') : null;
+            // The foreign amount only when the row has a foreign currency (0 is stored for "none").
+            $row['amount_foreign'] = ($j->currency_id && (int) $j->currency_id !== 1 && (float) $j->amount_currency != 0.0)
+                ? (float) $j->amount_currency
+                : null;
+            $row['amount_foreign_currency_code'] = $row['amount_foreign'] !== null ? $j->currency?->code : null;
             $row['disbursement_date']    = optional($j->created_at)->format('Y-m-d H:i:s');
 
             return $row;

@@ -9,11 +9,18 @@ use Illuminate\Http\Request;
 
 class TAccountReportController extends Controller
 {
+    private const AMD_ID = 1;
+
     /**
      * GET /api/admin/reports/t-account
      *
      * T-account (Տ հաշվային) for a single chart-of-accounts code.
      * Data source: documents_journal table only.
+     *
+     * AMD accounts (chart_of_accounts.currency_id NULL or 1) are reported in amount_amd.
+     * Foreign-currency accounts (e.g. 102104 USD) are reported only in their own currency:
+     * a journal row counts with its amount_currency when its currency_id matches the
+     * account's currency, otherwise (e.g. AMD-only revaluation entries) with 0.
      */
     public function __invoke(Request $request): JsonResponse
     {
@@ -53,24 +60,44 @@ class TAccountReportController extends Controller
             $accountQuery->where('code', $accountCode);
         }
 
-        $account = $accountQuery->first(['id', 'code', 'name']);
+        $account = $accountQuery->with('currency:id,code')->first(['id', 'code', 'name', 'currency_id']);
         if (!$account) {
             return response()->json(['error' => 'Հաշիվը չի գտնվել'], 404);
         }
 
         $accountId = $account->id;
 
+        $foreignCurrencyId = ($account->currency_id && (int) $account->currency_id !== self::AMD_ID)
+            ? (int) $account->currency_id
+            : null;
+        $currencyCode = $foreignCurrencyId ? ($account->currency?->code ?? '') : 'AMD';
+
+        // Amount of one journal row in the account's own currency.
+        $amountOf = function ($tx) use ($foreignCurrencyId): float {
+            if ($foreignCurrencyId === null) {
+                return (float) $tx->amount_amd;
+            }
+
+            return (int) $tx->currency_id === $foreignCurrencyId ? (float) $tx->amount_currency : 0.0;
+        };
+
+        $sumExpression = $foreignCurrencyId === null
+            ? 'COALESCE(SUM(amount_amd), 0)'
+            : 'COALESCE(SUM(CASE WHEN currency_id = ' . $foreignCurrencyId . ' THEN amount_currency ELSE 0 END), 0)';
+
         $openingDebitRaw  = (float) DocumentJournal::query()
             ->whereNull('deleted_at')
             ->where('debit_account_id', $accountId)
             ->whereDate('date', '<', $startDate)
-            ->sum('amount_amd');
+            ->selectRaw($sumExpression . ' AS total')
+            ->value('total');
 
         $openingCreditRaw = (float) DocumentJournal::query()
             ->whereNull('deleted_at')
             ->where('credit_account_id', $accountId)
             ->whereDate('date', '<', $startDate)
-            ->sum('amount_amd');
+            ->selectRaw($sumExpression . ' AS total')
+            ->value('total');
 
         $opening = $this->splitNetBalance($openingDebitRaw - $openingCreditRaw);
 
@@ -95,6 +122,8 @@ class TAccountReportController extends Controller
                 'document_number',
                 'comment',
                 'amount_amd',
+                'currency_id',
+                'amount_currency',
                 'debit_account_id',
                 'credit_account_id',
                 'contract_id',
@@ -105,22 +134,24 @@ class TAccountReportController extends Controller
         $periodCredit = 0.0;
 
         foreach ($transactions as $tx) {
-            $isDebitSide  = (int) $tx->debit_account_id === (int) $accountId;
-            $debitAmd      = $isDebitSide ? (float) $tx->amount_amd : null;
-            $creditAmd     = $isDebitSide ? null : (float) $tx->amount_amd;
+            $isDebitSide = (int) $tx->debit_account_id === (int) $accountId;
+            $amount      = $amountOf($tx);
+            $debitAmount  = $isDebitSide ? $amount : null;
+            $creditAmount = $isDebitSide ? null : $amount;
 
             if ($isDebitSide) {
-                $periodDebit += (float) $tx->amount_amd;
+                $periodDebit += $amount;
             } else {
-                $periodCredit += (float) $tx->amount_amd;
+                $periodCredit += $amount;
             }
 
             $rows[] = [
                 'date'                 => $tx->date?->format('Y-m-d'),
                 'debit_account_code'   => $tx->debitAccount?->code,
                 'credit_account_code'  => $tx->creditAccount?->code,
-                'debit_amd'            => $debitAmd,
-                'credit_amd'           => $creditAmd,
+                // In the account's own currency (see currency_code).
+                'debit_amount'         => $debitAmount,
+                'credit_amount'        => $creditAmount,
                 'document_number'      => $tx->document_number,
                 'contract_number'      => $tx->contract?->num,
                 'comment'              => $tx->comment,
@@ -135,7 +166,10 @@ class TAccountReportController extends Controller
                 'id'   => $account->id,
                 'code' => (string) $account->code,
                 'name' => (string) $account->name,
+                'currency_id'   => $foreignCurrencyId ?? self::AMD_ID,
+                'currency_code' => $currencyCode,
             ],
+            'currency_code' => $currencyCode,
             'startDate' => $startDate,
             'endDate'   => $endDate,
             'openingBalance' => [

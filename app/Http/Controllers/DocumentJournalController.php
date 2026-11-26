@@ -57,6 +57,7 @@ class DocumentJournalController
             'document_number'   => 'document_number',
             'document_type'     => 'document_type',
             'amount_amd'        => 'amount_amd',
+            'amount_foreign'    => 'amount_currency',
             'disbursement_date' => 'created_at',
             'debit_partner_name'=> 'debit_partner_id',
             'credit_partner_name'=> 'credit_partner_id',
