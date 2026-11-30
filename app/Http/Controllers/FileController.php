@@ -480,6 +480,11 @@ class FileController extends Controller
                 'pl_city' => $pledgeeCity,
                 'pl_street' => $pledgeeStreet,
                 'pl_phone' => $pledgee->phone ?? '',
+                'pl_email' => $pledgee->email ?? '',
+                'pl_bank_name' => $pledgee->bank_name ?? '',
+                // Same rule as the borrower: the account if the pledger has one, otherwise the card.
+                'pl_payout_label' => $pledgee->account_number ? 'Հաշվեհամար' : 'Քարտի համար',
+                'pl_payout_number' => $pledgee->account_number ?: ($pledgee->card_number ?? ''),
             ]);
         }
 
