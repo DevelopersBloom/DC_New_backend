@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Listeners\SendBackupTelegramNotification;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Listeners\SendEmailVerificationNotification;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
@@ -18,6 +19,11 @@ class EventServiceProvider extends ServiceProvider
         Registered::class => [
             SendEmailVerificationNotification::class,
         ],
+
+        \Spatie\Backup\Events\BackupWasSuccessful::class => [SendBackupTelegramNotification::class],
+        \Spatie\Backup\Events\BackupHasFailed::class => [SendBackupTelegramNotification::class],
+        \Spatie\Backup\Events\CleanupHasFailed::class => [SendBackupTelegramNotification::class],
+        \Spatie\Backup\Events\UnhealthyBackupWasFound::class => [SendBackupTelegramNotification::class],
     ];
 
     /**

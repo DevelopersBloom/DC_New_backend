@@ -153,13 +153,15 @@ return [
      */
     'notifications' => [
 
+        // Mail is off until a real SMTP server is configured (set BACKUP_MAIL_NOTIFICATIONS=true).
+        // Only failures are mailed; success notifications would be daily noise.
         'notifications' => [
-            \Spatie\Backup\Notifications\Notifications\BackupHasFailedNotification::class => ['mail'],
-            \Spatie\Backup\Notifications\Notifications\UnhealthyBackupWasFoundNotification::class => ['mail'],
-            \Spatie\Backup\Notifications\Notifications\CleanupHasFailedNotification::class => ['mail'],
-            \Spatie\Backup\Notifications\Notifications\BackupWasSuccessfulNotification::class => ['mail'],
-            \Spatie\Backup\Notifications\Notifications\HealthyBackupWasFoundNotification::class => ['mail'],
-            \Spatie\Backup\Notifications\Notifications\CleanupWasSuccessfulNotification::class => ['mail'],
+            \Spatie\Backup\Notifications\Notifications\BackupHasFailedNotification::class => env('BACKUP_MAIL_NOTIFICATIONS', false) ? ['mail'] : [],
+            \Spatie\Backup\Notifications\Notifications\UnhealthyBackupWasFoundNotification::class => env('BACKUP_MAIL_NOTIFICATIONS', false) ? ['mail'] : [],
+            \Spatie\Backup\Notifications\Notifications\CleanupHasFailedNotification::class => env('BACKUP_MAIL_NOTIFICATIONS', false) ? ['mail'] : [],
+            \Spatie\Backup\Notifications\Notifications\BackupWasSuccessfulNotification::class => [],
+            \Spatie\Backup\Notifications\Notifications\HealthyBackupWasFoundNotification::class => [],
+            \Spatie\Backup\Notifications\Notifications\CleanupWasSuccessfulNotification::class => [],
         ],
 
         /*

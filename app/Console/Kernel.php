@@ -23,6 +23,7 @@ class Kernel extends ConsoleKernel
     {
         $schedule->command('backup:run --only-db')->dailyAt('18:15');
         $schedule->command('backup:clean')->dailyAt('18:30');
+        $schedule->command('backup:monitor')->dailyAt('19:00');
 
 
         $schedule->job(new UpdateClientClassificationsNew)
