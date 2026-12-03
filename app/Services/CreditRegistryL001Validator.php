@@ -110,12 +110,16 @@ class CreditRegistryL001Validator
             $errors[] = 'InterestRateType (տոկոսադրույքի տեսակ) պարտադիր է և պետք է լինի 1(Լողացող)/2(Ֆիքսված)/3(Փոփոխվող), ստացվել է՝ "' . ($irt ?? 'null') . '"։';
         }
 
-        // LoanUseField — stUseField: [0-9]{2}.[0-9]{2}.[0-9]{1}
+        // LoanUseField — stUseField, format 2n.3n (e.g. "07.001", Havelvac2 / Appendix 1).
+        // Per CBA letter 13_10 (27.02.2018) it is mandatory for legal entities;
+        // for individuals it is filled only for agriculture / self-employed activity.
         $luf = trim((string) ($contract->loan_use_field ?? $client->activity_field ?? ''));
         if ($luf === '') {
-            $errors[] = 'LoanUseField (վարկի օգտագործման ոլորտ) պարտադիր է';
-        } elseif (!preg_match('/^[0-9]{2}\.[0-9]{2}\.[0-9]{1}$/', $luf)) {
-            $errors[] = "LoanUseField-ի ձևաչափը սխալ է";
+            if (($client->type ?? null) !== 'individual') {
+                $errors[] = 'LoanUseField (վարկի օգտագործման ոլորտ) պարտադիր է իրավաբանական անձանց համար';
+            }
+        } elseif (!preg_match('/^[0-9]{2}\.[0-9]{3}$/', $luf)) {
+            $errors[] = "LoanUseField-ի ձևաչափը սխալ է (\"{$luf}\"), պետք է լինի NN.NNN";
         }
 
         // LoanUsePurpose — Int32, required per CBA ER0026 (added to schema after 2017;
@@ -133,11 +137,11 @@ class CreditRegistryL001Validator
             $errors[] = 'LoanUsePurpose. ' . $msg;
         }
 
-        // LoanUseRegion — stRegion: ^[0-9]{8}$
+        // LoanUseRegion — stRegion: 9n, ՀԴ 003-2016 code incl. check digit (e.g. "010010239")
         $region = trim((string) ($client->region_code ?? ''));
         if ($region === '') {
             $errors[] = 'LoanUseRegion (վարկի օգտագործման մարզ) պարտադիր է';
-        } elseif (!preg_match('/^[0-9]{8}$/', $region)) {
+        } elseif (!preg_match('/^[0-9]{9}$/', $region)) {
             $errors[] = "LoanUseRegion-ի ձևաչափը սխալ է (\"{$region}\")";
         }
 
