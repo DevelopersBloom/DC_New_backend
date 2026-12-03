@@ -249,13 +249,16 @@ class CreditRegistryL001Service
 
         // 15. LoanUseField — stUseField: [0-9]{2}.[0-9]{2}.[0-9]{1}
         //     Appendix – Reference Book.xlsx-ից
+        //     Optional for individuals (CBA letter 13_10, 27.02.2018).
         $luf = trim((string) ($contract->loan_use_field ?? $client?->activity_field ?? ''));
-        if ($luf === '') {
+        if ($luf === '' && ($client?->type ?? null) !== 'individual') {
             throw new \InvalidArgumentException(
                 'LoanUseField is required. Set loan_use_field on the contract or activity_field on the client.'
             );
         }
-        $ld->appendChild($dom->createElement('LoanUseField', $luf));
+        if ($luf !== '') {
+            $ld->appendChild($dom->createElement('LoanUseField', $luf));
+        }
 
         // 15a. LoanUsePurpose — stUsePurpose: Int32, required by CBA (ER0026)
         $lup = $contract->loan_use_purpose;
