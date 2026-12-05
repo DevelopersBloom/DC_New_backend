@@ -25,6 +25,11 @@ class ContractDetailResource extends JsonResource
             ? Carbon::parse($this->payments_to_date_min)->format('d-m-Y')
             : null;
 
+        // Re-provide payout history row -> its agreement (agreement -> deal -> history).
+        $agreementsByHistory = $this->relationLoaded('agreements')
+            ? $this->agreements->filter(fn ($a) => $a->deal?->history_id)->keyBy(fn ($a) => $a->deal->history_id)
+            : collect();
+
         return [
             'contract' => [
                 'id'               => $this->id,
@@ -192,8 +197,11 @@ class ContractDetailResource extends JsonResource
                     'paid_at'          => $prepayment->paid_at ? Carbon::parse($prepayment->paid_at)->format('d-m-Y') : null,
                 ];
             }),
-            'history' => $this->history->map(function ($history) {
+            'history' => $this->history->map(function ($history) use ($agreementsByHistory) {
+                $agreement = $agreementsByHistory->get($history->id);
+
                 return [
+                    'agreement' => $agreement ? ['id' => $agreement->id, 'num' => $agreement->num] : null,
                     'id'   => $history->id,
                     'type' => $history->type->title,
                     'date' => Carbon::parse($history->date)->format('d-m-Y'),
@@ -278,6 +286,15 @@ class ContractDetailResource extends JsonResource
                     ];
                 }
             }),
+            'agreements' => $this->whenLoaded('agreements', fn () => $this->agreements->map(fn ($agreement) => [
+                'id'              => $agreement->id,
+                'num'             => $agreement->num,
+                'date'            => $agreement->date->format('d-m-Y'),
+                'amount'          => $agreement->amount,
+                'lump_amount'     => $agreement->lump_amount,
+                'principal_after' => $agreement->principal_after,
+                'deadline'        => $agreement->deadline->format('d-m-Y'),
+            ])),
             'current_payment_amount' => $this->current_payment_amount,
             'penalty_amount' => $this->penalty_amount,
             'future_interest_discount' => $this->future_interest_discount ?? 0,
