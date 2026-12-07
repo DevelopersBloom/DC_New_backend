@@ -834,22 +834,30 @@ trait ContractTrait
         ];
     }
 
-    /**
-     * Unearned part of the one-time (lump) fee refunded when the contract is paid
-     * off before its deadline, counted from $date (the payment date), not today.
-     */
+
     public function calculateEarlyRepaymentLumpRefund(Contract $contract, string $date): float
     {
-        $paymentDay = Carbon::parse($date)->startOfDay();
-        $deadline   = Carbon::parse($contract->deadline)->startOfDay();
-
-        if (!$contract->deadline || !$paymentDay->lessThan($deadline) || (int) $contract->deadline_days <= 0) {
+        $start = $contract->date ?? $contract->provided_at;
+        if (!$contract->deadline || !$start) {
             return 0.0;
         }
 
-        $lumpAmount    = round($contract->mother * $contract->lump_rate / 100);
-        $remainingDays = $deadline->diffInDays($paymentDay);
-        $refundAmount  = round($lumpAmount / $contract->deadline_days * $remainingDays);
+        $paymentDay = Carbon::parse($date)->startOfDay();
+        $deadline   = Carbon::parse($contract->deadline)->startOfDay();
+        $startDay   = Carbon::parse($start)->startOfDay();
+
+        if (!$paymentDay->lessThan($deadline) || !$startDay->lessThan($deadline)) {
+            return 0.0;
+        }
+
+        // A payment before the start cannot refund more than the whole fee.
+        $from          = $paymentDay->greaterThan($startDay) ? $paymentDay : $startDay;
+        $termDays      = $startDay->diffInDays($deadline);
+        $remainingDays = $from->diffInDays($deadline);
+
+        // mother stays at the disbursed principal (it is not reduced by payments).
+        $lumpAmount   = round($contract->mother * $contract->lump_rate / 100);
+        $refundAmount = round($lumpAmount * $remainingDays / $termDays);
 
         return (float) (round($refundAmount / 10) * 10);
     }
