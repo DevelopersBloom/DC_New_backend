@@ -421,8 +421,6 @@ class ContractControllerNew extends Controller
         $validatedData = $request->validate([
             'contract_id' => 'required|integer|exists:contracts,id',
             'contract_created_date' => 'nullable|date',
-            // Re-running pay-amount on a disbursed contract wipes its schedule and dates; require intent.
-            'allow_redisburse' => 'nullable|boolean',
         ]);
 
         DB::beginTransaction();
@@ -433,11 +431,17 @@ class ContractControllerNew extends Controller
                 DB::rollBack();
                 return response()->json(['message' => 'The contract is cancelled and cannot be disbursed.'], 409);
             }
-            if ($contract->provided_at !== null && !$request->boolean('allow_redisburse')) {
+            // A contract is disbursed once (D1): running this again posted a second
+            // disbursement on top of the first. More money goes through re-provide.
+            // provided() and not provided_at alone: provided_at was never backfilled,
+            // so older and imported disbursed contracts have it null.
+            if (Contract::whereKey($contract->id)->provided()->exists()) {
                 DB::rollBack();
                 return response()->json([
-                    'message' => 'The contract has already been disbursed. Send allow_redisburse=true to disburse it again.',
-                ], 409);
+                    'success'    => false,
+                    'error_code' => 'ALREADY_DISBURSED',
+                    'message'    => 'The contract has already been disbursed. Use re-provide to pay out additional money.',
+                ], 422);
             }
 
             $contract->payments()->forcedelete();
