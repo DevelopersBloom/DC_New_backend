@@ -932,7 +932,35 @@ class ContractControllerNew extends Controller
         }
     }
 
+
     public function reprovideContractAmount(Request $request): JsonResponse
+    {
+        $releaseKey = function () use ($request): void {
+            $key = $request->header('Idempotency-Key');
+            if ($key) {
+                IdempotencyKey::where('key', $key)->whereNull('response')->update(['locked_at' => null]);
+            }
+        };
+
+        try {
+            $response = DB::transaction(function () use ($request) {
+                Contract::whereKey($request->input('contract_id'))->lockForUpdate()->first();
+
+                return $this->processReprovide($request);
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $releaseKey();
+            throw $e;
+        }
+
+        if ($response->getStatusCode() >= 400 && $response->getStatusCode() < 500) {
+            $releaseKey();
+        }
+
+        return $response;
+    }
+
+    private function processReprovide(Request $request): JsonResponse
     {
         $validatedData = $request->validate([
             'contract_id'     => 'required|integer|exists:contracts,id',

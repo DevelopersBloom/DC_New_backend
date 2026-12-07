@@ -322,7 +322,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::match('put', '/payments/bulk-update', [PaymentControllerNew::class, 'bulkUpdate']);
         Route::get('/history-detail/{id}',[ContractControllerNew::class,'getHistoryDetails'])->middleware('can:view_contract_history_details');
         Route::post('/pay-amount',[ContractControllerNew::class,'payContractAmount'])->middleware('can:pay_contract_amount');
-        Route::post('/reprovide-amount', [ContractControllerNew::class, 'reprovideContractAmount']);//            ->middleware(['can:reprovide_contract_amount', 'idempotent:contracts.reprovide-amount']);
+        Route::post('/reprovide-amount', [ContractControllerNew::class, 'reprovideContractAmount'])->middleware(['can:reprovide_contract_amount', 'idempotent:contracts.reprovide-amount']);
         Route::post('/regenerate-schedule/preview', [ScheduleRegenerationController::class, 'preview'])->middleware('can:regenerate_contract_schedule');
         Route::post('/regenerate-schedule/{id}/revert', [ScheduleRegenerationController::class, 'revert'])->whereNumber('id')->middleware('can:regenerate_contract_schedule');
         Route::post('/regenerate-schedule', [ScheduleRegenerationController::class, 'apply'])->middleware('can:regenerate_contract_schedule');

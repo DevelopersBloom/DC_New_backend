@@ -31,7 +31,7 @@ class ReprovideReversalTest extends TestCase
         parent::setUp();
         $this->bootLoanApplicationWorld();
         $this->h = $this->authHeaders($this->userWith([
-            'create_contract', 'pay_contract_amount', 'view_contracts', 'delete_deal',
+            'create_contract', 'pay_contract_amount', 'view_contracts', 'delete_deal', 'reprovide_contract_amount',
         ]));
     }
 
@@ -208,7 +208,7 @@ class ReprovideReversalTest extends TestCase
             'contract_id'    => $contract->id,
             'amount'         => $amount,
             'reprovide_date' => Carbon::now('Asia/Yerevan')->toDateString(),
-        ], $this->h)->assertOk()->json('agreement_id');
+        ], $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()])->assertOk()->json('agreement_id');
 
         return (int) ContractAgreement::findOrFail($agreementId)->deal_id;
     }

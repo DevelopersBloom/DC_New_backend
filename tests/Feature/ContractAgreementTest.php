@@ -23,7 +23,7 @@ class ContractAgreementTest extends TestCase
         $this->bootLoanApplicationWorld();
         $this->h = $this->authHeaders($this->userWith([
             'create_contract', 'pay_contract_amount', 'view_contracts', 'download_contract_file',
-            'update_contract_number',
+            'update_contract_number', 'reprovide_contract_amount',
         ]));
     }
 
@@ -118,7 +118,7 @@ class ContractAgreementTest extends TestCase
             'contract_id'    => $contract->id,
             'amount'         => $amount,
             'reprovide_date' => Carbon::now('Asia/Yerevan')->toDateString(),
-        ], $this->h);
+        ], $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()]);
     }
 
     public function test_reprovide_creates_an_agreement_with_schedule_snapshot(): void
