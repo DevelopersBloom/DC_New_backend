@@ -276,7 +276,12 @@ class FileController extends Controller
     }
     public function downloadContract($id)
     {
-        $contract = Contract::with(['category', 'client', 'items.category', 'pawnshop', 'payments', 'user','seller','guarantors','pledgee','agreements'])->findOrFail($id);
+        $contract = Contract::with(['category', 'client', 'items.category', 'pawnshop', 'payments', 'user','seller','guarantors','pledgee'])->findOrFail($id);
+        if (ContractAgreement::available()) {
+            $contract->load('agreements');
+        } else {
+            $contract->setRelation('agreements', new \Illuminate\Database\Eloquent\Collection());
+        }
 
         $client = $contract->client;
         $firstItem = $contract->items->first();
@@ -660,6 +665,10 @@ class FileController extends Controller
     {
         $contract = Contract::findOrFail($id);
 
+        if (!ContractAgreement::available()) {
+            return response()->json(['data' => []]);
+        }
+
         return response()->json([
             'data' => $contract->agreements()->get()->map(fn (ContractAgreement $a) => [
                 'id' => $a->id,
@@ -675,6 +684,8 @@ class FileController extends Controller
 
     public function downloadAgreement($agreementId)
     {
+        abort_unless(ContractAgreement::available(), 404);
+
         $agreement = ContractAgreement::with('contract')->findOrFail($agreementId);
 
         [$path, $filename] = $this->generateAgreementDocx($agreement);

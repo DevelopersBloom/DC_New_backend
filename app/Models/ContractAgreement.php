@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Agreement (Համաձայնագիր) documenting one re-provide tranche on a contract.
@@ -15,6 +16,17 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class ContractAgreement extends Model
 {
     use SoftDeletes;
+
+    private static ?bool $tableExists = null;
+
+    /**
+     * Whether the contract_agreements table exists. The feature switches itself off when the
+     * migration has not been run, so contracts and re-provides keep working without it.
+     */
+    public static function available(): bool
+    {
+        return self::$tableExists ??= Schema::hasTable((new static)->getTable());
+    }
 
     protected $fillable = [
         'contract_id',

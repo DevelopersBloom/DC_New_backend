@@ -147,12 +147,17 @@ class ContractControllerNew extends Controller
             'items.category',
             'files',
             'deals',
-            'agreements.deal',
             'prepayments',
         ])
             ->withMax('payments', 'to_date')
             ->withMin('payments', 'to_date')
             ->findOrFail($id);
+
+        if (ContractAgreement::available()) {
+            $contract->load('agreements.deal');
+        } else {
+            $contract->setRelation('agreements', new \Illuminate\Database\Eloquent\Collection());
+        }
 
         $currentPaymentAmount = $this->calculateCurrentPayment($contract);
         $contract->interest_amount = $currentPaymentAmount['interest_amount'];
@@ -1073,7 +1078,9 @@ class ContractControllerNew extends Controller
                 ->calculatePaidVsAccruedInterestDifference($freshContract, Carbon::parse($reprovideDate));
             $this->contractService->rebuildScheduleFromDate($freshContract, $reprovideDate, $deal_id, $overpaid, max(0.0, $interestAmount));
 
-            $agreement = $this->createReprovideAgreement($freshContract->fresh(), $deal_id, $delta, $reprovideDate);
+            $agreement = ContractAgreement::available()
+                ? $this->createReprovideAgreement($freshContract->fresh(), $deal_id, $delta, $reprovideDate)
+                : null;
 
             Modification::create([
                 'subject_type'      => Contract::class,
@@ -1109,7 +1116,7 @@ class ContractControllerNew extends Controller
                 'message'      => 'Contract amount re-provided successfully',
                 'contract_id'  => $contract->id,
                 'delta'        => $delta,
-                'agreement_id' => $agreement->id,
+                'agreement_id' => $agreement?->id,
             ];
 
             $idempotencyKey = $request->header('Idempotency-Key');
@@ -1616,8 +1623,10 @@ class ContractControllerNew extends Controller
         $contract->save();
 
         // Agreement numbers are "{contract num}/{sequence}" — keep them in step.
-        ContractAgreement::withTrashed()->where('contract_id', $contract->id)->get()
-            ->each(fn (ContractAgreement $a) => $a->update(['num' => $contract->num . '/' . $a->sequence]));
+        if (ContractAgreement::available()) {
+            ContractAgreement::withTrashed()->where('contract_id', $contract->id)->get()
+                ->each(fn (ContractAgreement $a) => $a->update(['num' => $contract->num . '/' . $a->sequence]));
+        }
 
         $this->activityService->log(
             'update_contract_number',

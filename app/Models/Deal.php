@@ -112,7 +112,9 @@ class Deal extends Model
                 $deal->documents()->get()->each(fn ($document) => $document->delete());
 
                 // A reversed re-provide no longer has an agreement behind it.
-                ContractAgreement::where('deal_id', $deal->id)->get()->each->delete();
+                if (ContractAgreement::available()) {
+                    ContractAgreement::where('deal_id', $deal->id)->get()->each->delete();
+                }
             } finally {
                 self::$deletingIds = array_diff(self::$deletingIds, [$deal->id]);
             }
