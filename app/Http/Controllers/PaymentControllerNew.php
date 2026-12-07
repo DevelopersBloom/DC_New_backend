@@ -57,6 +57,10 @@ class PaymentControllerNew extends Controller
         $contract = Contract::findOrFail($request->contract_id);
         $date = $request->contract_created_date ?? now()->toDateString();
 
+        // Before anything is calculated or forwarded to makeFullPayment().
+        if ($error = $this->ensureContractOpenForPayment($contract)) {
+            return $error;
+        }
 
         if ($error = $this->postingDatePolicy->validate($date)) {
             return $error;
@@ -79,6 +83,14 @@ class PaymentControllerNew extends Controller
         DB::beginTransaction();
 
         try {
+            // Row lock, then check again: a payoff that closed the contract while this
+            // request was being prepared must not be followed by this payment.
+            $contract = Contract::whereKey($contract->id)->lockForUpdate()->firstOrFail();
+            if ($error = $this->ensureContractOpenForPayment($contract)) {
+                DB::rollBack();
+                return $error;
+            }
+
             $amount = $request->amount;
             $payer  = $request->payer;
             $payerClientId = $this->resolvePayerClientId($payer);
@@ -686,6 +698,27 @@ class PaymentControllerNew extends Controller
         });
     }
 
+    private function ensureContractOpenForPayment(Contract $contract): ?JsonResponse
+    {
+        if ($contract->status !== Contract::STATUS_INITIAL) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'CONTRACT_NOT_OPEN',
+                'message'    => 'The contract is not open (status: ' . $contract->status . '); payments cannot be accepted.',
+            ], 422);
+        }
+
+        if (!Contract::whereKey($contract->id)->provided()->exists()) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'CONTRACT_NOT_DISBURSED',
+                'message'    => 'The contract has not been disbursed yet; payments cannot be accepted.',
+            ], 422);
+        }
+
+        return null;
+    }
+
     /**
      * A full payment may only close an open contract, on or after its start, and
      * only as the last operation: a later payment would already have been split
@@ -728,6 +761,11 @@ class PaymentControllerNew extends Controller
     public function payPartial(Request $request): JsonResponse
     {
         $date = $request->posting_date ?? now()->toDateString();
+
+        // Before countPenalty() and anything that is created below.
+        if ($error = $this->ensureContractOpenForPayment(Contract::findOrFail($request->contract_id))) {
+            return $error;
+        }
 
         if ($error = $this->postingDatePolicy->validate($date)) {
             return $error;
