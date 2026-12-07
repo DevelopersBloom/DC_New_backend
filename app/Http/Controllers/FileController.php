@@ -1234,8 +1234,11 @@ class FileController extends Controller
 
     public function downloadOrderOut($id)
     {
-        $templateProcessor = new TemplateProcessor(public_path('/files/contract_order_out_template.docx'));
         $order = Order::where('id', $id)->with('client')->first();
+        // Cash payouts get the cash form (no bank account numbers); bank payouts keep the non-cash form.
+        $templateProcessor = new TemplateProcessor(public_path($order->cash
+            ? '/files/contract_order_out_cash_template.docx'
+            : '/files/contract_order_out_template.docx'));
         $contract = Contract::where('id', $order->contract_id)->with('client')->first();
         $client = $order->client_id ? $order->client : $contract?->client;
         $user = $order->user ?? \App\Models\User::first();
