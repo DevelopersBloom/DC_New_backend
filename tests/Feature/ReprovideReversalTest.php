@@ -90,6 +90,26 @@ class ReprovideReversalTest extends TestCase
         $this->assertEquals($stateBefore, $this->state($contract));
     }
 
+    /** N3: the rebuilt schedule ends on the unchanged deadline and PGI_ID continues. */
+    public function test_reprovide_schedule_ends_on_the_deadline_and_continues_pgi_id(): void
+    {
+        $contract = $this->disbursedContract();
+        $deadline = $contract->getRawOriginal('deadline');
+        $maxPgiBefore = (int) Payment::withTrashed()->where('contract_id', $contract->id)->max('PGI_ID');
+
+        $this->reprovide($contract, 30000);
+
+        $open = Payment::where('contract_id', $contract->id)->where('type', 'regular')
+            ->where('status', 'initial')->orderBy('date')->get();
+
+        $this->assertSame($deadline, Contract::findOrFail($contract->id)->getRawOriginal('deadline'));
+        $this->assertSame(
+            \App\Services\Schedule\WorkingDays::next(Carbon::parse($deadline))->toDateString(),
+            Carbon::parse($open->last()->date)->toDateString()
+        );
+        $this->assertSame($maxPgiBefore + 1, (int) $open->min('PGI_ID'));
+    }
+
     public function test_preview_shows_the_reversal_without_changing_anything(): void
     {
         $contract = $this->disbursedContract();

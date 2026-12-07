@@ -997,10 +997,7 @@ class   ContractService
         return \App\Services\Schedule\WorkingDays::next($date);
     }
 
-    /**
-     * Rebuild future regular payments from $startDate; keep completed regular rows.
-     */
-    public function rebuildScheduleFromDate(Contract $contract, string $startDate, ?int $dealId = null, float $overpaidInterest = 0.0, float $interestAmount = 0.0): int
+    public function rebuildScheduleFromDate(Contract $contract, string $startDate, ?int $dealId = null, float $overpaidInterest = 0.0, float $interestAmount = 0.0, ?int $anchorDay = null): int
     {
         $start    = \Illuminate\Support\Carbon::parse($startDate, 'Asia/Yerevan')->startOfDay();
         $deadline = \Illuminate\Support\Carbon::parse($contract->deadline, 'Asia/Yerevan')->startOfDay();
@@ -1019,12 +1016,15 @@ class   ContractService
 
         $count = $existingPayments->count();
 
+        // Taken before the old rows are soft-deleted; trashed rows count, so a
+        // number is never reused (same rule as ScheduleRegenerator).
+        $nextPgiId = (int) Payment::withTrashed()->where('contract_id', $contract->id)->max('PGI_ID') + 1;
+
         if ($contract->payment_type === 'amortized') {
-            // months is calculated inside buildAnnuitySchedule from startDate → deadline
-            $newRows = $this->buildAnnuitySchedule($contract, $startDate, $contract->pawnshop_id, null, 1);
+            $newRows = $this->buildReprovideAnnuityRows($contract, $start, $deadline, $anchorDay, $nextPgiId);
         } else {
-            // Classic — build schedule data (use existing helper if available)
-            $newRows = $this->buildClassicSchedule($contract, $startDate, $contract->pawnshop_id);
+            // Classic already ends on the deadline.
+            $newRows = $this->buildClassicSchedule($contract, $startDate, $contract->pawnshop_id, $nextPgiId);
         }
 
         $schedule        = [];
@@ -1099,6 +1099,8 @@ class   ContractService
                 'kasko_amount'               => $row['kasko_amount'],
                 'pawnshop_id'                => $row['pawnshop_id'],
                 'PGI_ID'                     => $row['PGI_ID'],
+                'calendar_due_date'          => $row['calendar_due_date'] ?? null,
+                'last_payment'               => $row['last_payment'] ?? null,
                 'paid'                       => $applyToInterest > 0 ? $applyToInterest : null,
             ]);
 
@@ -1153,6 +1155,54 @@ class   ContractService
         }
 
         return $count;
+    }
+
+
+    private function buildReprovideAnnuityRows(Contract $contract, Carbon $start, Carbon $deadline, ?int $anchorDay, int $firstPgiId): array
+    {
+        $anchorDay = $anchorDay
+            ?: ((int) $contract->payment_day ?: (int) Carbon::parse($contract->date, 'Asia/Yerevan')->day);
+
+        // Cadence anchor: the latest anchor-day date on or before the start.
+        $calendarStart = $start->copy()->day(min($anchorDay, $start->daysInMonth));
+        if ($calendarStart->gt($start)) {
+            $previous      = $start->copy()->startOfMonth()->subMonth();
+            $calendarStart = $previous->day(min($anchorDay, $previous->daysInMonth));
+        }
+
+        $rows = (new \App\Services\Schedule\AnnuityScheduleCalculator())->build(
+            (float) $contract->provided_amount,
+            (float) $contract->interest_rate,
+            (float) $contract->fee_annual_rate,
+            $start,
+            $calendarStart,
+            $deadline
+        );
+
+        $pgiId = $firstPgiId;
+
+        return array_map(function (array $row) use ($contract, &$pgiId) {
+            return [
+                'contract_id'                => $contract->id,
+                'date'                       => $row['business_due_date'],
+                'to_date'                    => $row['business_due_date'],
+                'calendar_due_date'          => $row['calendar_due_date'],
+                'from_date'                  => $row['from_date'],
+                'days'                       => $row['days'],
+                'amount'                     => $row['total'],
+                'original_amount'            => $row['total'],
+                'principal_payment'          => $row['principal'],
+                'original_principal_payment' => $row['principal'],
+                'interest_payment'           => $row['interest'],
+                'original_interest_payment'  => $row['interest'],
+                'service_fee_payment'        => $row['service_fee'],
+                'remaining'                  => $row['balance_after'],
+                'last_payment'               => $row['is_last'],
+                'kasko_amount'               => 0,
+                'pawnshop_id'                => $contract->pawnshop_id,
+                'PGI_ID'                     => $pgiId++,
+            ];
+        }, $rows);
     }
 
 //    public function rebuildScheduleFromDate1(Contract $contract, string $startDate, ?int $dealId = null, float $overpaidInterest = 0.0): int

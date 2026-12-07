@@ -1103,7 +1103,12 @@ class ContractControllerNew extends Controller
             $freshContract = $contract->fresh();
             $overpaid = $this->contractCalculationService
                 ->calculatePaidVsAccruedInterestDifference($freshContract, Carbon::parse($reprovideDate));
-            $this->contractService->rebuildScheduleFromDate($freshContract, $reprovideDate, $deal_id, $overpaid, max(0.0, $interestAmount));
+            // New months restart the term at the re-provide date, so the installments
+            // move to its day; otherwise they keep the contract's own payment day.
+            $anchorDay = !empty($validatedData['months'])
+                ? (int) Carbon::parse($reprovideDate, 'Asia/Yerevan')->day
+                : null;
+            $this->contractService->rebuildScheduleFromDate($freshContract, $reprovideDate, $deal_id, $overpaid, max(0.0, $interestAmount), $anchorDay);
 
             $agreement = ContractAgreement::available()
                 ? $this->createReprovideAgreement($freshContract->fresh(), $deal_id, $delta, $reprovideDate)
