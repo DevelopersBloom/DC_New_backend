@@ -13,6 +13,7 @@ use App\Models\ClassificationHistory;
 use App\Models\Client;
 use App\Models\ClientClassification;
 use App\Models\Contract;
+use App\Models\ContractAgreement;
 use App\Models\ContractAmountHistory;
 use App\Models\Deal;
 use App\Models\LoanApplication;
@@ -146,6 +147,7 @@ class ContractControllerNew extends Controller
             'items.category',
             'files',
             'deals',
+            'agreements.deal',
             'prepayments',
         ])
             ->withMax('payments', 'to_date')
@@ -1070,6 +1072,9 @@ class ContractControllerNew extends Controller
             $overpaid = $this->contractCalculationService
                 ->calculatePaidVsAccruedInterestDifference($freshContract, Carbon::parse($reprovideDate));
             $this->contractService->rebuildScheduleFromDate($freshContract, $reprovideDate, $deal_id, $overpaid, max(0.0, $interestAmount));
+
+            $agreement = $this->createReprovideAgreement($freshContract->fresh(), $deal_id, $delta, $reprovideDate);
+
             Modification::create([
                 'subject_type'      => Contract::class,
                 'subject_id'        => $contract->id,
@@ -1101,9 +1106,10 @@ class ContractControllerNew extends Controller
             DB::commit();
 
             $successPayload = [
-                'message'     => 'Contract amount re-provided successfully',
-                'contract_id' => $contract->id,
-                'delta'       => $delta,
+                'message'      => 'Contract amount re-provided successfully',
+                'contract_id'  => $contract->id,
+                'delta'        => $delta,
+                'agreement_id' => $agreement->id,
             ];
 
             $idempotencyKey = $request->header('Idempotency-Key');
@@ -1126,6 +1132,57 @@ class ContractControllerNew extends Controller
                 'error'   => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Records the agreement (Համաձայնագիր) for a re-provide, with a snapshot of the schedule
+     * that rebuildScheduleFromDate() just produced.
+     */
+    private function createReprovideAgreement(Contract $contract, int $dealId, float $delta, string $reprovideDate): ContractAgreement
+    {
+        $sequence = (int) ContractAgreement::withTrashed()
+            ->where('contract_id', $contract->id)
+            ->max('sequence') + 1;
+
+        // Same rounding as createReprovideOrderAndHistory().
+        $lumpRate = (float) $contract->lump_rate;
+        $lumpAmount = floor($delta * ($lumpRate / 100) / 10) * 10;
+
+        $schedule = Payment::where('contract_id', $contract->id)
+            ->where('type', 'regular')
+            ->where('status', 'initial')
+            ->whereDate('date', '>=', $reprovideDate)
+            ->orderBy('date')
+            ->get()
+            ->map(fn (Payment $p) => [
+                'date'      => Carbon::parse($p->date)->format('Y-m-d'),
+                'principal' => (float) $p->principal_payment,
+                'interest'  => (float) $p->interest_payment,
+                'amount'    => (float) $p->amount,
+                'remaining' => (float) $p->remaining,
+            ])
+            ->values()
+            ->all();
+
+        return ContractAgreement::create([
+            'contract_id'           => $contract->id,
+            'deal_id'               => $dealId ?: null,
+            'num'                   => $contract->num . '/' . $sequence,
+            'sequence'              => $sequence,
+            'date'                  => $reprovideDate,
+            'amount'                => $delta,
+            'lump_rate'             => $lumpRate,
+            'lump_amount'           => $lumpAmount,
+            'principal_after'       => (float) $contract->left,
+            'interest_annual_rate'  => round((float) $contract->interest_rate * 365, 4),
+            // KNOWN LIMITATION: re-provide does not recalculate the effective annual rate, so the
+            // agreement carries the contract's original rate even though the tranche, its lump fee
+            // and the rebuilt schedule change the real one. See docs/agreements-plan.md.
+            'effective_annual_rate' => $contract->effective_annual_rate,
+            'deadline'              => Carbon::parse($contract->deadline)->format('Y-m-d'),
+            'schedule'              => $schedule,
+            'created_by'            => auth()->id(),
+        ]);
     }
 
     private function getContractAccountNet(int $contractId, int $accountId): float
@@ -1557,6 +1614,10 @@ class ContractControllerNew extends Controller
 
         $contract->num = $validatedData['contract_number'];
         $contract->save();
+
+        // Agreement numbers are "{contract num}/{sequence}" — keep them in step.
+        ContractAgreement::withTrashed()->where('contract_id', $contract->id)->get()
+            ->each(fn (ContractAgreement $a) => $a->update(['num' => $contract->num . '/' . $a->sequence]));
 
         $this->activityService->log(
             'update_contract_number',

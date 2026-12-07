@@ -291,6 +291,8 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::get('/download-car-application/{id}', [FileController::class, 'downloadCarApplicationDoc'])->middleware('can:download_contract_file');
         Route::get('/download-guarantor/{id}/{guarantorId}', [FileController::class, 'downloadGuarantorDoc'])->middleware('can:download_contract_file');
         Route::get('/download-marital-status/{id}', [FileController::class, 'downloadMaritalStatusDoc'])->middleware('can:download_contract_file');
+        Route::get('/{id}/agreements', [FileController::class, 'listAgreements'])->whereNumber('id')->middleware('can:view_contracts');
+        Route::get('/agreements/{agreementId}/download', [FileController::class, 'downloadAgreement'])->whereNumber('agreementId')->middleware('can:download_contract_file');
         Route::get('/download-all/{id}', [FileController::class, 'downloadAllFiles'])->middleware('can:download_all_contract_files');
         Route::get('/export', [FileController::class, 'exportZip'])->middleware('can:export_contracts_zip');
         Route::get('/export-all',[ContractControllerNew::class,'exportContracts'])->middleware('can:export_contracts');
