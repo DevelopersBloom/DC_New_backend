@@ -1026,7 +1026,28 @@ class ContractControllerNew extends Controller
             $oldProvidedAmount = $providedAmount;
             $category_id = $contract->category_id;
 
-            $deal_id = $this->createReprovideOrderAndHistory(
+            // What a reversal (DELETE /admin/delete-deal) must put back exactly — see
+            // ReprovideDealReversalService. Taken before anything below changes it.
+            $reversalSnapshot = [
+                'contract' => [
+                    'provided_amount'  => $contract->getRawOriginal('provided_amount'),
+                    'mother'           => $contract->getRawOriginal('mother'),
+                    'left'             => $contract->getRawOriginal('left'),
+                    'status'           => $contract->getRawOriginal('status'),
+                    'closed_at'        => $contract->getRawOriginal('closed_at'),
+                    'deadline'         => $contract->getRawOriginal('deadline'),
+                    'deadline_days'    => $contract->getRawOriginal('deadline_days'),
+                    'payment_schedule' => $contract->getRawOriginal('payment_schedule'),
+                ],
+                // rebuildScheduleFromDate() soft-deletes every one of these.
+                'deleted_payment_ids' => Payment::where('contract_id', $contract->id)
+                    ->where('type', 'regular')
+                    ->where('status', 'initial')
+                    ->pluck('id')
+                    ->all(),
+            ];
+
+            $reprovideDeals = $this->createReprovideOrderAndHistory(
                 $contract,
                 $delta,
                 $client->id,
@@ -1034,6 +1055,8 @@ class ContractControllerNew extends Controller
                 $category_id,
                 $reprovideDate
             );
+            $deal_id = $reprovideDeals['deal_id'];
+            $reversalSnapshot['lump_deal_id'] = $reprovideDeals['lump_deal_id'];
 
             $contract->historyContext = [
                 'deal_id'     => $deal_id,
@@ -1101,6 +1124,7 @@ class ContractControllerNew extends Controller
                 'type'            => 'reprovide',
                 'description'     => 'Reprovide contract amount',
                 'date'            => $reprovideDate,
+                'history'         => ['reversal_snapshot' => $reversalSnapshot],
             ]);
 
             $this->activityService->log(

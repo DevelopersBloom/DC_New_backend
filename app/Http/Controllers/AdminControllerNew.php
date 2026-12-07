@@ -32,6 +32,8 @@ use App\Services\DealUpdateService;
 use App\Services\DealsTableOnlyUpdateService;
 use App\Services\FullPaymentDealReversalService;
 use App\Services\RegularPaymentDealReversalService;
+use App\Services\ReprovideDealReversalService;
+use App\Exceptions\ReprovideReversalException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -845,7 +847,7 @@ class AdminControllerNew extends Controller
         return null;
     }
 
-    public function deleteDeal($id, FullPaymentDealReversalService $fullPaymentDealReversalService, RegularPaymentDealReversalService $regularPaymentDealReversalService)
+    public function deleteDeal($id, FullPaymentDealReversalService $fullPaymentDealReversalService, RegularPaymentDealReversalService $regularPaymentDealReversalService, ReprovideDealReversalService $reprovideDealReversalService)
     {
         $deal = Deal::find($id);
         if (!$deal) {
@@ -864,7 +866,17 @@ class AdminControllerNew extends Controller
         // partial mutations happened before the failure even though the response
         // below reports an error.
         try {
-            return DB::transaction(function () use ($deal, $fullPaymentDealReversalService, $regularPaymentDealReversalService) {
+            return DB::transaction(function () use ($deal, $fullPaymentDealReversalService, $regularPaymentDealReversalService, $reprovideDealReversalService) {
+                if (ReprovideDealReversalService::isReprovideDeal($deal)) {
+                    $diff = $reprovideDealReversalService->reverse($deal);
+
+                    return response()->json([
+                        'message'  => 'Re-provide deal reverted successfully',
+                        'diff'     => $diff['sections'],
+                        'warnings' => $diff['warnings'],
+                    ], 200);
+                }
+
                 if ($deal->filter_type === 'full_payment') {
                     return $this->handleFullPaymentDeal($deal, $fullPaymentDealReversalService);
                 }
@@ -881,6 +893,12 @@ class AdminControllerNew extends Controller
 
                 return response()->json(['message' => 'Deal deleted successfully']);
             });
+        } catch (ReprovideReversalException $e) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => $e->errorCode,
+                'message'    => $e->getMessage(),
+            ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'message' => 'Error while deleting data',
@@ -895,7 +913,7 @@ class AdminControllerNew extends Controller
      * rolled back instead of committed, so the returned diff is guaranteed to
      * match what a real delete would do.
      */
-    public function previewDeleteDeal($id, FullPaymentDealReversalService $fullPaymentDealReversalService, RegularPaymentDealReversalService $regularPaymentDealReversalService)
+    public function previewDeleteDeal($id, FullPaymentDealReversalService $fullPaymentDealReversalService, RegularPaymentDealReversalService $regularPaymentDealReversalService, ReprovideDealReversalService $reprovideDealReversalService)
     {
         $deal = Deal::find($id);
         if (!$deal) {
@@ -904,6 +922,31 @@ class AdminControllerNew extends Controller
 
         if ($blocked = $this->scheduleRegeneratedAfter($deal)) {
             return $blocked;
+        }
+
+        if (ReprovideDealReversalService::isReprovideDeal($deal)) {
+            DB::beginTransaction();
+            try {
+                $diff = $reprovideDealReversalService->reverse($deal);
+            } catch (ReprovideReversalException $e) {
+                DB::rollBack();
+                return response()->json([
+                    'success'    => false,
+                    'error_code' => $e->errorCode,
+                    'message'    => $e->getMessage(),
+                    'sections'   => [],
+                    'warnings'   => [],
+                ], 422);
+            } catch (\Exception $e) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Error while building deletion preview',
+                    'error'   => $e->getMessage(),
+                ], 500);
+            }
+            DB::rollBack();
+
+            return response()->json($diff);
         }
 
         if (!in_array($deal->filter_type, ['full_payment', 'payment'], true)) {

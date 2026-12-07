@@ -80,6 +80,9 @@ trait ContractTrait
 
     /**
      * Bank-only delta disbursement orders/histories/deals for loan re-provide.
+     *
+     * @return array{deal_id: int, lump_deal_id: ?int} the disbursement deal, and the
+     *         separate one-time fee deal (null when there is no fee)
      */
     private function createReprovideOrderAndHistory(
         $contract,
@@ -89,10 +92,10 @@ trait ContractTrait
         $category_id,
         $date = null,
         $pawnshop_id = null
-    ): int {
+    ): array {
         $cash = false;
         $lastNumber = $this->getLastOrderNumber();
-        $deal_id = 0;
+        $lumpDealId = null;
 
         $lump_rate = $contract->lump_rate;
         $lump_amount_original = $deltaAmount * ($lump_rate / 100);
@@ -100,7 +103,7 @@ trait ContractTrait
 
         if ($lump_amount > 0) {
             $numInOneTime = $this->formatOrderNumber(++$lastNumber, 'in', $cash);
-            $this->createOrderHistoryEntry(
+            $lumpDealId = $this->createOrderHistoryEntry(
                 $contract, $client_id, $client_name,
                 'in', 'one_time_payment',
                 $lump_amount, $cash,
@@ -112,7 +115,7 @@ trait ContractTrait
 
         $numOutMother = $this->formatOrderNumber(++$lastNumber, 'out', $cash);
 
-        return $this->createOrderHistoryEntry(
+        $dealId = $this->createOrderHistoryEntry(
             $contract, $client_id, $client_name,
             'out', 'mother_payment',
             $deltaAmount, $cash,
@@ -120,6 +123,8 @@ trait ContractTrait
             $numOutMother, $pawnshop_id, $date,
             Order::MOTHER_PAYMENT
         );
+
+        return ['deal_id' => (int) $dealId, 'lump_deal_id' => $lumpDealId ? (int) $lumpDealId : null];
     }
 
     private function getLastOrderNumber(): int
