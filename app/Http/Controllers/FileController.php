@@ -6,7 +6,6 @@ use App\Exports\ContractsExport;
 use App\Exports\DealsExport;
 use App\Exports\PaymentsExport;
 use App\Models\Contract;
-use App\Models\ContractAgreement;
 use App\Models\DocumentJournal;
 use App\Models\Order;
 use App\Services\ActivityService;
@@ -276,7 +275,7 @@ class FileController extends Controller
     }
     public function downloadContract($id)
     {
-        $contract = Contract::with(['category', 'client', 'items.category', 'pawnshop', 'payments', 'user','seller','guarantors','pledgee','agreements'])->findOrFail($id);
+        $contract = Contract::with(['category', 'client', 'items.category', 'pawnshop', 'payments', 'user','seller','guarantors','pledgee'])->findOrFail($id);
 
         $client = $contract->client;
         $firstItem = $contract->items->first();
@@ -303,12 +302,6 @@ class FileController extends Controller
 
         [$individualTempPath] = $this->generateIndividualSheetDocx($contract);
         $filesToZip[] = $individualTempPath;
-
-        foreach ($contract->agreements as $agreement) {
-            $agreement->setRelation('contract', $contract);
-            [$agreementPath] = $this->generateAgreementDocx($agreement);
-            $filesToZip[] = $agreementPath;
-        }
 
         if ($client->type === 'individual' && $categoryName == 'car' && !is_null($client->is_married)) {
             $maritalDocPath = $this->attachMaritalStatusDocx($client, $contract, $firstItem);
@@ -422,6 +415,7 @@ class FileController extends Controller
 
         $templateProcessor = new TemplateProcessor($templatePath);
 
+        $clientName = $client->name . ' ' . $client->surname . ($client->middle_name ? ' ' . $client->middle_name : '');
         $userName = $user ? ($user->name . ' ' . $user->surname) : '';
         $sellerName = $seller ? ($seller->name . ' ' . $seller->surname) : '';
         $yearlyRate = round($contract->interest_rate * 365, 2);
@@ -433,14 +427,34 @@ class FileController extends Controller
                 : ($seller->tax_number ?? ''))
             : '';
         $deadline = \Carbon\Carbon::parse($contract->deadline)->format('d.m.Y');
-        $templateProcessor->setValues($this->clientTemplateValues($contract) + [
+        $city = $client->actual_province ?? $client->city;
+        $street = $client->actual_street_building ?? $client->street;
+        $cardNumber = $client->account_number ? '' : $client->card_number;
+        $templateProcessor->setValues([
             'num' => $contract->num,
             'date' => \Carbon\Carbon::parse($contract->date)->format('d.m.Y'),
+            'client' => $clientName,
+            'passport_series' => $client->passport_series,
+            'passport_validity' => \Carbon\Carbon::parse($client->passport_validity)->format('d.m.Y'),
+            'passport_issued' => $client->passport_issued,
+            'social_card_number' => $client->social_card_number ?? $client->tax_number ?? '',
+            'city' => $city,
+            'street' => $street,
+            'phone' => $client->phone ?? $contract->additional_phone ?? '',
             'contract_amount' => $this->makeMoney((int)$contract->contract_amount),
             'mother_amount' => $this->makeMoney((int)$contract->estimated_amount),
             'interest_annual_rate' => $yearlyRate . ' %',
             'effective_annual_rate' => $effectiveRate . ' %',
             'deadline' => $deadline,
+            'bank_name' => $client->bank_name,
+            'provided_type' => $client->account_number ?: $client->card_number,
+            'account_card_number' => $client->account_number,
+            'account_number' => $client->account_number ?? '',
+            'card_number' => $cardNumber,
+            'email' => $client->email ?? '',
+            // One line in the borrower details: the account if the client has one, otherwise the card.
+            'payout_label' => $client->account_number ? 'Հաշվեհամար' : 'Քարտի համար',
+            'payout_number' => $client->account_number ?: ($client->card_number ?? ''),
             'user_name' => $userName,
             'lump_rate' => $lumpRate,
             'seller' => $sellerName,
@@ -530,8 +544,7 @@ class FileController extends Controller
                 $totals['sum']    += $rowTotal;
             }
 
-            // Only fill the items table when the template has one (i_desc row).
-            if (!empty($itemRows) && in_array('i_desc', $templateProcessor->getVariables(), true)) {
+            if (!empty($itemRows)) {
                 $templateProcessor->cloneRowAndSetValues('i_desc', $itemRows);
                 $templateProcessor->setValues([
                     't_i_c' => $totals['count'],
@@ -560,128 +573,6 @@ class FileController extends Controller
         $templateProcessor->saveAs($contractPath);
 
         return [$contractPath, $contractFilename];
-    }
-
-    /**
-     * Borrower placeholders shared by the main contract and the agreement templates.
-     */
-    private function clientTemplateValues(Contract $contract): array
-    {
-        $client = $contract->client;
-
-        return [
-            'client' => $client->name . ' ' . $client->surname . ($client->middle_name ? ' ' . $client->middle_name : ''),
-            'passport_series' => $client->passport_series,
-            'passport_validity' => \Carbon\Carbon::parse($client->passport_validity)->format('d.m.Y'),
-            'passport_issued' => $client->passport_issued,
-            'social_card_number' => $client->social_card_number ?? $client->tax_number ?? '',
-            'city' => $client->actual_province ?? $client->city,
-            'street' => $client->actual_street_building ?? $client->street,
-            'phone' => $client->phone ?? $contract->additional_phone ?? '',
-            'bank_name' => $client->bank_name,
-            'provided_type' => $client->account_number ?: $client->card_number,
-            'account_card_number' => $client->account_number,
-            'account_number' => $client->account_number ?? '',
-            'card_number' => $client->account_number ? '' : $client->card_number,
-            'email' => $client->email ?? '',
-            // One line in the borrower details: the account if the client has one, otherwise the card.
-            'payout_label' => $client->account_number ? 'Հաշվեհամար' : 'Քարտի համար',
-            'payout_number' => $client->account_number ?: ($client->card_number ?? ''),
-        ];
-    }
-
-    private function agreementTemplateFor(Contract $contract): string
-    {
-        $categoryName = $contract->items->first()?->category?->name ?? 'gold';
-
-        // Car-purchase contracts have no agreement template of their own; they share the car one.
-        return in_array($categoryName, ['car', 'car-purchase'], true)
-            ? 'agreement_car_template.docx'
-            : 'agreement_gold_template.docx';
-    }
-
-    private function generateAgreementDocx(ContractAgreement $agreement): array
-    {
-        $contract = $agreement->contract;
-        $contract->loadMissing(['client', 'items.category']);
-
-        $templateFileName = $this->agreementTemplateFor($contract);
-        $templatePath = public_path('files/' . $templateFileName);
-        if (!file_exists($templatePath)) {
-            abort(404, 'Template not found: ' . $templateFileName);
-        }
-
-        $templateProcessor = new TemplateProcessor($templatePath);
-        $firstItem = $contract->items->first();
-
-        $templateProcessor->setValues($this->clientTemplateValues($contract) + [
-            'num' => $agreement->num,
-            'date' => $agreement->date->format('d.m.Y'),
-            'main_contract_num' => $contract->num,
-            'main_contract_date' => \Carbon\Carbon::parse($contract->date)->format('d.m.Y'),
-            'agreement_amount' => $this->makeMoney((int)$agreement->amount),
-            'contract_amount' => $this->makeMoney((int)$agreement->principal_after),
-            'mother_amount' => $this->makeMoney((int)$contract->estimated_amount),
-            'interest_annual_rate' => round($agreement->interest_annual_rate, 2) . ' %',
-            // Not recalculated for the tranche — see docs/agreements-plan.md, "Known limitation".
-            'effective_annual_rate' => round((float)$agreement->effective_annual_rate, 2) . ' %',
-            'lump_rate' => round($agreement->lump_rate, 2) . '%',
-            'deadline' => $agreement->deadline->format('d.m.Y'),
-            'vehicle_vin' => $firstItem->identification ?? '',
-        ]);
-
-        $paymentRows = array_map(fn (array $row) => [
-            'p_d' => \Carbon\Carbon::parse($row['date'])->format('d.m.Y'),
-            'p_m' => $this->makeMoney((int)$row['principal']),
-            'p_i' => $this->makeMoney((int)$row['interest']),
-            'p_a' => $this->makeMoney((int)$row['amount']),
-            'p_r' => $this->makeMoney((int)$row['remaining']),
-        ], $agreement->schedule ?? []);
-
-        if (in_array('p_d', $templateProcessor->getVariables(), true)) {
-            if ($paymentRows) {
-                $templateProcessor->cloneRowAndSetValues('p_d', $paymentRows);
-            } else {
-                $templateProcessor->setValues(['p_d' => '', 'p_m' => '', 'p_i' => '', 'p_a' => '', 'p_r' => '']);
-            }
-        }
-
-        $fileName = str_replace('/', '-', $agreement->num) . '_համաձայնագիր.docx';
-        $filePath = storage_path('app/tmp/' . $fileName);
-        if (!file_exists(dirname($filePath))) {
-            mkdir(dirname($filePath), 0775, true);
-        }
-        $templateProcessor->saveAs($filePath);
-
-        return [$filePath, $fileName];
-    }
-
-    public function listAgreements($id)
-    {
-        $contract = Contract::findOrFail($id);
-
-        return response()->json([
-            'data' => $contract->agreements()->get()->map(fn (ContractAgreement $a) => [
-                'id' => $a->id,
-                'num' => $a->num,
-                'date' => $a->date->format('d-m-Y'),
-                'amount' => $a->amount,
-                'lump_amount' => $a->lump_amount,
-                'principal_after' => $a->principal_after,
-                'deadline' => $a->deadline->format('d-m-Y'),
-            ]),
-        ]);
-    }
-
-    public function downloadAgreement($agreementId)
-    {
-        $agreement = ContractAgreement::with('contract')->findOrFail($agreementId);
-
-        [$path, $filename] = $this->generateAgreementDocx($agreement);
-
-        $this->activity->log('download_contract_file', 'Agreement #' . $agreement->num, Contract::class, $agreement->contract_id);
-
-        return response()->download($path, $filename)->deleteFileAfterSend(true);
     }
 
     private function generateCarApplicationDocx(Contract $contract): ?array

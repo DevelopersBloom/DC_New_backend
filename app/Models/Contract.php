@@ -166,10 +166,6 @@ class Contract extends Model
     {
         return $this->hasMany(Deal::class, 'contract_id');
     }
-    public function agreements(): HasMany
-    {
-        return $this->hasMany(ContractAgreement::class)->orderBy('sequence');
-    }
     public function prepayments(): HasMany
     {
         return $this->hasMany(Prepayment::class, 'contract_id');
