@@ -17,6 +17,9 @@ class Order extends Model
     CONST REFUND_LUMP_FILTER = "refund_lump";
     CONST REFUND_PREPAYMENT = 'Կանխավճարի ետվերադարձ';
     CONST REFUND_PREPAYMENT_FILTER = "refund_prepayment";
+    // N5: whatever a client pays above the payoff is returned, never kept as income.
+    CONST REFUND_OVERPAYMENT = 'Գերավճարի ետվերադարձ';
+    CONST REFUND_OVERPAYMENT_FILTER = "refund_overpayment";
     CONST FULL_FILTER = 'full';
     CONST PARTIAL_FILTER = 'partial';
     CONST REGULAR_FILTER = 'regular';

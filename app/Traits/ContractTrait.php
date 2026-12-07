@@ -1060,17 +1060,25 @@ trait ContractTrait
         }
     }
 
-    private function createAccountingTransaction($contract, $amount, $ruleKey, $comment, $dealId, $date = null)
+    /**
+     * @param bool        $reverse      post the rule with debit and credit swapped (its exact
+     *                                  counter-entry), e.g. receiving what the rule pays out
+     * @param string|null $documentType defaults to $ruleKey
+     */
+    private function createAccountingTransaction($contract, $amount, $ruleKey, $comment, $dealId, $date = null, bool $reverse = false, ?string $documentType = null)
     {
         $rule = PostingRule::where('business_event_filter', $ruleKey)->first();
         if (!$rule) return;
 
         $date = $date ?? Carbon::now()->format('Y-m-d');
-        $debitAccountId = $rule->debit_account_id;
-        $creditAccountId = $rule->credit_account_id;
+        $debitAccountId = $reverse ? $rule->credit_account_id : $rule->debit_account_id;
+        $creditAccountId = $reverse ? $rule->debit_account_id : $rule->credit_account_id;
+        $debitPartnerId = $reverse ? $rule->resolveCreditPartnerId($contract) : $rule->resolveDebitPartnerId($contract);
+        $creditPartnerId = $reverse ? $rule->resolveDebitPartnerId($contract) : $rule->resolveCreditPartnerId($contract);
+        $ruleKey = $documentType ?? $ruleKey;
         $debetPartnerId = Client::where('company_name', 'Diamond Credit')->first()->id ?? 1;
 
-        return DB::transaction(function () use ($contract, $amount, $ruleKey, $comment, $dealId, $date, $debitAccountId, $creditAccountId, $debetPartnerId, $rule) {
+        return DB::transaction(function () use ($contract, $amount, $ruleKey, $comment, $dealId, $date, $debitAccountId, $creditAccountId, $debetPartnerId, $debitPartnerId, $creditPartnerId) {
             $nextDocNum = Transaction::getNextDocumentNumber();
 
             $journalDoc = DocumentJournal::create([
@@ -1078,8 +1086,8 @@ trait ContractTrait
                 'document_number' => $nextDocNum,
                 'document_type' => $ruleKey,
                 'amount_amd' => $amount,
-                'debit_partner_id' => $rule->resolveDebitPartnerId($contract),
-                'credit_partner_id' => $rule->resolveCreditPartnerId($contract),
+                'debit_partner_id' => $debitPartnerId,
+                'credit_partner_id' => $creditPartnerId,
                 'comment' => $comment,
                 'debit_account_id' => $debitAccountId,
                 'credit_account_id' => $creditAccountId,
@@ -1095,9 +1103,9 @@ trait ContractTrait
                 'document_number' => $nextDocNum,
                 'document_type' => $ruleKey,
                 'debit_account_id' => $debitAccountId,
-                'debit_partner_id' => $rule->resolveDebitPartnerId($contract),
+                'debit_partner_id' => $debitPartnerId,
                 'credit_account_id' => $creditAccountId,
-                'credit_partner_id' => $rule->resolveCreditPartnerId($contract),
+                'credit_partner_id' => $creditPartnerId,
                 'amount_amd' => $amount,
                 'comment' => $comment,
                 'user_id' => auth()->id(),

@@ -75,6 +75,22 @@ class PaymentControllerNew extends Controller
         $fullThreshold = $interestAmount + $current['penalty_amount'] + (float) $motherAmountToPay['mother_amount_to_pay'];
 
         if ((float) $request->amount >= $fullThreshold) {
+            // N5 (owner Q8, Q11(c)): paying more than the payoff closes the contract and
+            // the excess goes back to the client. The payoff runs on the exact quoted
+            // amount (processFullPayment() would otherwise book the excess as interest);
+            // makeFullPayment() books the excess as received and refunded.
+            $quote    = $this->calculateFullPaymentQuote($contract, $date);
+            $isCash   = filter_var($request->cash, FILTER_VALIDATE_BOOLEAN);
+            $expected = (float) ($isCash ? $quote['cash_amount'] : $quote['full_payment_amount']);
+            $excess   = round((float) $request->amount - $expected, 2);
+            // In cash both the exact payoff and its 10-dram rounding are a full payoff.
+            $isExactPayoff = abs((float) $request->amount - (float) $quote['full_payment_amount']) <= 0.01;
+
+            if ($excess > 0.01 && !$isExactPayoff) {
+                $request->merge(['amount' => $expected]);
+                $request->attributes->set('overpayment', $excess);
+            }
+
             return $this->makeFullPayment($request);
         }
 
@@ -521,7 +537,12 @@ class PaymentControllerNew extends Controller
             ], 422));
         }
 
-        return DB::transaction(function () use ($request, $reject, $idempotencyKey, $contract, $totalAmount, $payer, $cash, $date, $today) {
+        // N5: set by makePayment() when the client paid more than the payoff. The payoff
+        // itself is processed on $totalAmount; the excess is received and refunded.
+        $overpayment = round((float) $request->attributes->get('overpayment', 0), 2);
+        $received    = round((float) $totalAmount + $overpayment, 2);
+
+        return DB::transaction(function () use ($request, $reject, $idempotencyKey, $contract, $totalAmount, $payer, $cash, $date, $today, $overpayment, $received) {
             // Row lock: a second full payment (double click, two tabs) waits here
             // and then sees the contract already completed.
             $contract = Contract::whereKey($contract->id)->lockForUpdate()->first();
@@ -539,10 +560,11 @@ class PaymentControllerNew extends Controller
             $type = HistoryType::where('name', 'full_payment')->first();
             $purpose = Contract::FULL_PAYMENT;
 
-            $newOrder = $this->generateOrder($contract, $totalAmount, $purpose, 'in', $cash, Order::FULL_FILTER, $date);
+            // Order, history and deal show what the client actually handed over.
+            $newOrder = $this->generateOrder($contract, $received, $purpose, 'in', $cash, Order::FULL_FILTER, $date);
 
             $history = History::create([
-                'amount' => $totalAmount,
+                'amount' => $received,
                 'type_id' => $type->id,
                 'user_id' => auth()->id(),
                 'order_id' => $newOrder->id,
@@ -550,7 +572,7 @@ class PaymentControllerNew extends Controller
                 'date' => $date,
             ]);
 
-            $deal = $this->createDeal($totalAmount, null, null, null, null, 'in', $contract->id, $contract->client->id, $newOrder->id, $cash, null, Contract::FULL_PAYMENT, 'full_payment', $history->id, null, null, null, $date, $payerClientId);
+            $deal = $this->createDeal($received, null, null, null, null, 'in', $contract->id, $contract->client->id, $newOrder->id, $cash, null, Contract::FULL_PAYMENT, 'full_payment', $history->id, null, null, null, $date, $payerClientId);
             $oldPaymentAmount = $this->calcPaidAmount($contract);
             $fullPaymentResult = $this->paymentService->processFullPayment($contract, $totalAmount, $payer, $cash, $deal->id,$date);
             $paymentId = $fullPaymentResult['payment_id'];
@@ -651,6 +673,10 @@ class PaymentControllerNew extends Controller
                 ]);
             }
 
+            if ($overpayment > 0) {
+                $this->bookOverpaymentRefund($contract, $overpayment, $cash, $date, $deal->id, $paymentId);
+            }
+
             // Unearned lump fee, counted from the payment date (0 on/after the deadline).
             $refundAmount = $this->calculateEarlyRepaymentLumpRefund($contract, $date);
             if ($refundAmount > 0) {
@@ -676,14 +702,14 @@ class PaymentControllerNew extends Controller
                         'description' => 'Refund payment',
                         'date' => $date,
                     ]);
-                    $payload = ['success' => 'success', 'message' => 'Full payment created successfully with a lump sum refund', 'refund_amount' => $refundAmount, 'prepayment_refund_amount' => $prepaymentRefundAmount];
+                    $payload = ['success' => 'success', 'message' => 'Full payment created successfully with a lump sum refund', 'refund_amount' => $refundAmount, 'prepayment_refund_amount' => $prepaymentRefundAmount, 'overpayment_refund_amount' => $overpayment];
                     if ($idempotencyKey) {
                         IdempotencyKey::where('key', $idempotencyKey)->update(['status_code' => 200, 'response' => json_encode($payload), 'locked_at' => null]);
                     }
                     return response()->json($payload);
             }
-            if ($refundAmount > 0 || $prepaymentRefundAmount > 0) {
-                $payload = ['success' => 'success', 'message' => 'Full payment created successfully with a refund', 'refund_amount' => $refundAmount ?? 0, 'prepayment_refund_amount' => $prepaymentRefundAmount];
+            if ($refundAmount > 0 || $prepaymentRefundAmount > 0 || $overpayment > 0) {
+                $payload = ['success' => 'success', 'message' => 'Full payment created successfully with a refund', 'refund_amount' => $refundAmount ?? 0, 'prepayment_refund_amount' => $prepaymentRefundAmount, 'overpayment_refund_amount' => $overpayment];
                 if ($idempotencyKey) {
                     IdempotencyKey::where('key', $idempotencyKey)->update(['status_code' => 200, 'response' => json_encode($payload), 'locked_at' => null]);
                 }
@@ -696,6 +722,62 @@ class PaymentControllerNew extends Controller
             }
             return response()->json($payload);
         });
+    }
+
+    /**
+     * N5: the part of a payment above the payoff. It is received with the payoff
+     * (Dr bank/cash, Cr 39920 on the full-payment deal) and returned at once
+     * (Dr 39920, Cr bank/cash on its own 'out' deal), so 39920 nets to zero and
+     * nothing is booked as income. The refund deal hangs off the payoff's Payment
+     * row like the prepayment / lump refunds, so FullPaymentDealReversalService
+     * reverses it together with the payoff.
+     *
+     * Both legs use the prepayment_refund rule (the receipt as its exact
+     * counter-entry): prepayment_received credits 39220, not 39920, so pairing the
+     * two rules would not net to zero.
+     */
+    private function bookOverpaymentRefund(Contract $contract, float $amount, $cash, string $date, int $fullPaymentDealId, $paymentId): void
+    {
+        $isCash     = filter_var($cash, FILTER_VALIDATE_BOOLEAN);
+        $refundRule = $isCash ? 'prepayment_refund_cash' : 'prepayment_refund';
+
+        if (!\App\Models\PostingRule::where('business_event_filter', $refundRule)->exists()) {
+            throw new \RuntimeException("Posting rule {$refundRule} not found");
+        }
+
+        $this->createAccountingTransaction(
+            $contract, $amount, $refundRule, 'overpayment_received', $fullPaymentDealId, $date, true, 'overpayment_received'
+        );
+
+        $order = $this->generateOrder(
+            $contract, $amount, Order::REFUND_OVERPAYMENT, 'out', $cash, Order::REFUND_OVERPAYMENT_FILTER, $date
+        );
+        $history = History::create([
+            'amount'      => $amount,
+            'type_id'     => HistoryType::where('name', 'overpayment_refund')->firstOrFail()->id,
+            'user_id'     => auth()->id(),
+            'order_id'    => $order->id,
+            'contract_id' => $contract->id,
+            'date'        => $date,
+        ]);
+        $refundDeal = $this->createDeal(
+            $amount, null, null, null, null, 'out', $contract->id, $contract->client->id,
+            $order->id, $cash, null, Order::REFUND_OVERPAYMENT, Order::REFUND_OVERPAYMENT_FILTER,
+            $history->id, null, null, null, $date
+        );
+        DealAction::create([
+            'deal_id'         => $refundDeal->id,
+            'actionable_id'   => $paymentId,
+            'actionable_type' => Payment::class,
+            'amount'          => $amount,
+            'type'            => 'refund',
+            'description'     => 'Overpayment refund',
+            'date'            => $date,
+        ]);
+
+        $this->createAccountingTransaction(
+            $contract, $amount, $refundRule, 'overpayment_refund', $refundDeal->id, $date, false, 'overpayment_refund'
+        );
     }
 
     private function ensureContractOpenForPayment(Contract $contract): ?JsonResponse

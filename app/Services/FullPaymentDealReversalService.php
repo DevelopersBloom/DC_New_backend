@@ -115,7 +115,7 @@ class FullPaymentDealReversalService
     }
 
     /**
-     * Prepayment-bucket refund / early-payoff lump-sum refund deals spawned
+     * Prepayment-bucket refund / early-payoff lump-sum refund / overpayment refund deals spawned
      * alongside the main full-payment deal share its `payment_id`'s Payment
      * row via their DealAction.actionable — find and revert them before that
      * Payment row is force-deleted.
@@ -128,7 +128,11 @@ class FullPaymentDealReversalService
 
         $siblingDeals = Deal::where('contract_id', $deal->contract_id)
             ->where('id', '!=', $deal->id)
-            ->whereIn('filter_type', [Order::REFUND_PREPAYMENT_FILTER, Order::REFUND_LUMP_FILTER])
+            ->whereIn('filter_type', [
+                Order::REFUND_PREPAYMENT_FILTER,
+                Order::REFUND_LUMP_FILTER,
+                Order::REFUND_OVERPAYMENT_FILTER, // N5
+            ])
             ->get();
 
         foreach ($siblingDeals as $siblingDeal) {
