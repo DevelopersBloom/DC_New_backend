@@ -596,10 +596,13 @@ class PaymentControllerNew extends Controller
             $deal->interest_amount  = $interestAmount;
             $deal->penalty          = $penaltyAmount;
             $deal->save();
-            if ($motherAmount > 0) {
+
+            $principalFromBucket = (float) ($fullPaymentResult['principal_from_bucket'] ?? 0);
+            $cashPrincipal       = round(max(0, (float) $motherAmount - $principalFromBucket), 2);
+            if ($cashPrincipal > 0) {
                 $ruleKey = $cash ? 'pay_mother_amount_cash' : 'pay_mother_amount';
                 $this->createAccountingTransaction(
-                    $contract, $motherAmount, $ruleKey, 'mother_amount_payment', $deal->id, $date
+                    $contract, $cashPrincipal, $ruleKey, 'mother_amount_payment', $deal->id, $date
                 );
             }
             if (($interestAmount) > 0) {
