@@ -30,6 +30,7 @@ class PaymentOnClosedContractTest extends TestCase
         $this->bootLoanApplicationWorld();
         $this->h = $this->authHeaders($this->userWith([
             'create_contract', 'pay_contract_amount', 'make_contract_payment', 'make_partial_contract_payment',
+            'make_full_contract_payment',
         ]));
     }
 
@@ -54,6 +55,22 @@ class PaymentOnClosedContractTest extends TestCase
         $contract = $this->createdContract();
 
         $this->assertRefused($contract, '/api/contracts/make-payment', 'CONTRACT_NOT_DISBURSED');
+    }
+
+    /** T1: make-full-payment reaches makeFullPayment() directly, not via make-payment. */
+    public function test_full_payment_on_an_undisbursed_contract_is_refused(): void
+    {
+        $contract = $this->createdContract();
+
+        $this->assertRefused($contract, '/api/contracts/make-full-payment', 'CONTRACT_NOT_DISBURSED');
+    }
+
+    public function test_full_payment_on_a_cancelled_contract_is_refused(): void
+    {
+        $contract = $this->createdContract();
+        Contract::whereKey($contract->id)->update(['status' => Contract::STATUS_CANCELLED]);
+
+        $this->assertRefused($contract, '/api/contracts/make-full-payment', 'CONTRACT_NOT_OPEN');
     }
 
     public function test_partial_payment_on_a_completed_contract_is_refused(): void
@@ -84,7 +101,10 @@ class PaymentOnClosedContractTest extends TestCase
     {
         $before = $this->state($contract);
 
-        $this->postJson($url, ['contract_id' => $contract->id, 'amount' => 1000, 'cash' => false], $this->h)
+        // make-full-payment requires an Idempotency-Key; the other two ignore it.
+        $headers = $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()];
+
+        $this->postJson($url, ['contract_id' => $contract->id, 'amount' => 1000, 'cash' => false], $headers)
             ->assertStatus(422)
             ->assertJsonPath('error_code', $errorCode);
 

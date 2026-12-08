@@ -53,6 +53,19 @@ class OverpaymentRefundTest extends TestCase
         $this->assertSame(0, $this->refundDeals($contract)->count());
     }
 
+    /** T3 (owner Q13): the cash payoff rounded to 10 dram (also DOWN, 75,202 → 75,200) closes the contract. */
+    public function test_cash_payoff_rounded_to_ten_dram_closes_the_contract(): void
+    {
+        $contract = $this->disbursedContract();
+        $quote = $this->getJson("/api/contracts/{$contract->id}/full-payment-amount", $this->h)->assertOk();
+
+        $res = $this->pay($contract, (float) $quote->json('cash_amount'), true)->assertOk();
+
+        $this->assertSame(Contract::STATUS_COMPLETED, Contract::findOrFail($contract->id)->status);
+        $this->assertEquals(0, (float) $res->json('overpayment_refund_amount'));
+        $this->assertSame(0, $this->refundDeals($contract)->count());
+    }
+
     public function test_deleting_the_payoff_deal_also_reverses_the_refund(): void
     {
         $contract = $this->disbursedContract();
@@ -76,16 +89,18 @@ class OverpaymentRefundTest extends TestCase
         $payoff   = $this->payoff($contract, $cash);
         $before   = $this->balances();
 
-        $this->pay($contract, $payoff + 500, $cash)
+        $res = $this->pay($contract, $payoff + 500, $cash)
             ->assertOk()
             ->assertJsonPath('overpayment_refund_amount', 500);
 
         $this->assertSame(Contract::STATUS_COMPLETED, Contract::findOrFail($contract->id)->status);
 
         // Only the payoff stays in the till: the 500 came in and went straight out.
+        // An early payoff also pays back part of the one-time fee (T7).
         $after = $this->balances();
         $key   = $cash ? 'cashbox' : 'bank_cashbox';
-        $this->assertEqualsWithDelta($before[$key] + $payoff, $after[$key], 0.01);
+        $lumpRefund = (float) $res->json('refund_amount');
+        $this->assertEqualsWithDelta($before[$key] + $payoff - $lumpRefund, $after[$key], 0.01);
 
         $refund = $this->refundDeals($contract)->sole();
         $this->assertSame('out', $refund->type);

@@ -95,7 +95,7 @@ class ReprovideReversalTest extends TestCase
     {
         $contract = $this->disbursedContract();
         $deadline = $contract->getRawOriginal('deadline');
-        $maxPgiBefore = (int) Payment::withTrashed()->where('contract_id', $contract->id)->max('PGI_ID');
+        $maxPgiBefore = Payment::maxPgiId($contract->id);
 
         $this->reprovide($contract, 30000);
 
@@ -108,6 +108,46 @@ class ReprovideReversalTest extends TestCase
             Carbon::parse($open->last()->date)->toDateString()
         );
         $this->assertSame($maxPgiBefore + 1, (int) $open->min('PGI_ID'));
+    }
+
+    /** T4: the fee deal goes only with its re-provide; alone it left the fee in the cashbox. */
+    public function test_deleting_the_reprovide_fee_deal_alone_is_refused(): void
+    {
+        $contract = $this->disbursedContract();
+        $dealId = $this->reprovide($contract, 30000);
+        $feeDealId = DealAction::where('deal_id', $dealId)->where('type', 'reprovide')->firstOrFail()
+            ->history['reversal_snapshot']['lump_deal_id'];
+        $this->assertNotNull($feeDealId, 'the re-provide booked no fee deal');
+        $stateBefore = $this->state($contract);
+
+        $responses = [
+            $this->getJson("/api/admin/delete-deal/{$feeDealId}/preview", $this->h),
+            $this->deleteJson("/api/admin/delete-deal/{$feeDealId}", [], $this->h),
+        ];
+        foreach ($responses as $response) {
+            $response->assertStatus(422)
+                ->assertJsonPath('error_code', 'REPROVIDE_FEE_DEAL')
+                ->assertJsonPath('reprovide_deal_id', $dealId);
+        }
+        $this->assertEquals($stateBefore, $this->state($contract));
+
+        // The re-provide itself still takes the fee deal along.
+        $this->deleteJson("/api/admin/delete-deal/{$dealId}", [], $this->h)->assertOk();
+        $this->assertNull(Deal::find($feeDealId));
+    }
+
+    public function test_deleting_a_legacy_reprovide_fee_deal_alone_is_refused(): void
+    {
+        $contract = $this->disbursedContract();
+        $dealId = $this->reprovide($contract, 30000);
+        $action = DealAction::where('deal_id', $dealId)->where('type', 'reprovide')->firstOrFail();
+        $feeDealId = $action->history['reversal_snapshot']['lump_deal_id'];
+        $action->history = null;
+        $action->save();
+
+        $this->deleteJson("/api/admin/delete-deal/{$feeDealId}", [], $this->h)
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'REPROVIDE_FEE_DEAL');
     }
 
     public function test_preview_shows_the_reversal_without_changing_anything(): void

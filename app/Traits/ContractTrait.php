@@ -860,8 +860,8 @@ trait ContractTrait
         $termDays      = $startDay->diffInDays($deadline);
         $remainingDays = $from->diffInDays($deadline);
 
-        // mother stays at the disbursed principal (it is not reduced by payments).
-        $lumpAmount   = round($contract->mother * $contract->lump_rate / 100);
+
+        $lumpAmount   = floor($contract->mother * ($contract->lump_rate / 100) / 10) * 10;
         $refundAmount = round($lumpAmount * $remainingDays / $termDays);
 
         return (float) (round($refundAmount / 10) * 10);

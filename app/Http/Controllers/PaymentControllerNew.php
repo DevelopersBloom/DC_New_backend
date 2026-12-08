@@ -74,6 +74,10 @@ class PaymentControllerNew extends Controller
         $motherAmountToPay = $this->calculateMotherAmountToPay($contract);
         $fullThreshold = $interestAmount + $current['penalty_amount'] + (float) $motherAmountToPay['mother_amount_to_pay'];
 
+        if (filter_var($request->cash, FILTER_VALIDATE_BOOLEAN)) {
+            $fullThreshold = min($fullThreshold, self::roundCashAmount(round($fullThreshold, 2)));
+        }
+
         if ((float) $request->amount >= $fullThreshold) {
             // N5 (owner Q8, Q11(c)): paying more than the payoff closes the contract and
             // the excess goes back to the client. The payoff runs on the exact quoted
@@ -506,6 +510,13 @@ class PaymentControllerNew extends Controller
         $cash        = $request->cash;
         $date        = $request->contract_created_date ?? Carbon::now()->format('Y-m-d');
         $today       = Carbon::now()->format('Y-m-d');
+
+        // T1: the make-full-payment route reaches here directly, not via makePayment(),
+        // so it needs the same open/disbursed check (a payoff of an undisbursed contract
+        // drove 16200 negative and refunded a fee that was never charged).
+        if ($error = $this->ensureContractOpenForPayment($contract)) {
+            return $reject($error);
+        }
 
         if ($error = $this->postingDatePolicy->validate($date)) {
             return $reject($error);

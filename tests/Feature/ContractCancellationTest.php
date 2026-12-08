@@ -206,7 +206,10 @@ class ContractCancellationTest extends TestCase
         $disbursed->save();
         $paymentsBefore = Payment::where('contract_id', $disbursed->id)->count();
 
-        $this->postJson('/api/contracts/pay-amount', ['contract_id' => $disbursed->id], $this->h)->assertStatus(409);
+        // D1: a second disbursement is refused with 422 ALREADY_DISBURSED (re-provide pays out more).
+        $this->postJson('/api/contracts/pay-amount', ['contract_id' => $disbursed->id], $this->h)
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'ALREADY_DISBURSED');
         $this->assertSame('2026-01-15', (string) $disbursed->fresh()->provided_at);
         $this->assertSame($paymentsBefore, Payment::where('contract_id', $disbursed->id)->count());
     }

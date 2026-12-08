@@ -36,6 +36,38 @@ class ReprovideDealReversalService
         return DealAction::where('deal_id', $deal->id)->where('type', 'reprovide')->exists();
     }
 
+
+    public static function reprovideDealOwningFeeDeal(Deal $deal): ?Deal
+    {
+        if ($deal->type !== 'in' || !$deal->contract_id) {
+            return null;
+        }
+
+        $reprovideActions = DealAction::where('type', 'reprovide')
+            ->whereIn('deal_id', Deal::where('contract_id', $deal->contract_id)->select('id'))
+            ->get(['id', 'deal_id', 'history']);
+
+        foreach ($reprovideActions as $action) {
+            $snapshot = $action->history['reversal_snapshot'] ?? null;
+            if ($snapshot && (int) ($snapshot['lump_deal_id'] ?? 0) === (int) $deal->id) {
+                return Deal::find($action->deal_id);
+            }
+        }
+
+        $next = Deal::where('contract_id', $deal->contract_id)
+            ->where('id', '>', $deal->id)
+            ->orderBy('id')
+            ->first();
+        $nextAction = $next ? $reprovideActions->firstWhere('deal_id', $next->id) : null;
+
+        $isLegacyFeeDeal = $nextAction
+            && empty($nextAction->history['reversal_snapshot'])
+            && Carbon::parse($next->date)->isSameDay(Carbon::parse($deal->date))
+            && Order::whereKey($deal->order_id)->value('filter') === Order::ONE_TIME_PAYMENT_FILTER;
+
+        return $isLegacyFeeDeal ? $next : null;
+    }
+
     /**
      * @throws ReprovideReversalException when the re-provide cannot be reversed exactly
      */

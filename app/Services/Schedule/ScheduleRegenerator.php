@@ -419,7 +419,7 @@ class ScheduleRegenerator
 
         Payment::whereIn('id', $plan['replace_ids'])->delete();
 
-        $pgi = (int) Payment::withTrashed()->where('contract_id', $contract->id)->max('PGI_ID');
+        $pgi = Payment::maxPgiId($contract->id);
         $createdIds = [];
 
         foreach ($plan['new_rows'] as $row) {

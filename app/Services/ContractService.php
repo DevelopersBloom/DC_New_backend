@@ -1018,7 +1018,7 @@ class   ContractService
 
         // Taken before the old rows are soft-deleted; trashed rows count, so a
         // number is never reused (same rule as ScheduleRegenerator).
-        $nextPgiId = (int) Payment::withTrashed()->where('contract_id', $contract->id)->max('PGI_ID') + 1;
+        $nextPgiId = Payment::maxPgiId($contract->id) + 1;
 
         if ($contract->payment_type === 'amortized') {
             $newRows = $this->buildReprovideAnnuityRows($contract, $start, $deadline, $anchorDay, $nextPgiId);

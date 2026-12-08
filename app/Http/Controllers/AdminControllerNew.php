@@ -858,13 +858,10 @@ class AdminControllerNew extends Controller
             return $blocked;
         }
 
-        // The try/catch wraps DB::transaction() (not the other way around) so that
-        // any exception thrown inside the closure still propagates out of it —
-        // that's what makes DB::transaction() roll back. Catching inside the
-        // closure and returning a normal response, like this used to do, hides the
-        // exception from DB::transaction() entirely, so it commits whatever
-        // partial mutations happened before the failure even though the response
-        // below reports an error.
+        if ($blocked = $this->reprovideFeeDealRefusal($deal)) {
+            return $blocked;
+        }
+
         try {
             return DB::transaction(function () use ($deal, $fullPaymentDealReversalService, $regularPaymentDealReversalService, $reprovideDealReversalService) {
                 if (ReprovideDealReversalService::isReprovideDeal($deal)) {
@@ -907,6 +904,21 @@ class AdminControllerNew extends Controller
         }
     }
 
+    private function reprovideFeeDealRefusal(Deal $deal): ?\Illuminate\Http\JsonResponse
+    {
+        $reprovideDeal = ReprovideDealReversalService::reprovideDealOwningFeeDeal($deal);
+        if (!$reprovideDeal) {
+            return null;
+        }
+
+        return response()->json([
+            'success'           => false,
+            'error_code'        => 'REPROVIDE_FEE_DEAL',
+            'message'           => "This is the one-time fee of a re-provide. Delete the re-provide deal #{$reprovideDeal->id} instead; its fee is reversed with it.",
+            'reprovide_deal_id' => $reprovideDeal->id,
+        ], 422);
+    }
+
     /**
      * Dry-run of handleFullPaymentDeal()/handleRegularPaymentDeal()'s reversal:
      * runs the exact same reversal-service call inside a transaction that gets
@@ -921,6 +933,10 @@ class AdminControllerNew extends Controller
         }
 
         if ($blocked = $this->scheduleRegeneratedAfter($deal)) {
+            return $blocked;
+        }
+
+        if ($blocked = $this->reprovideFeeDealRefusal($deal)) {
             return $blocked;
         }
 

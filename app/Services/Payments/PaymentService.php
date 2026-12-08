@@ -1185,8 +1185,7 @@ class PaymentService
         $user             = auth()->user() ?? User::where('id', 1)->first();
         $payment->pawnshop_id = $user->pawnshop_id;
 
-        $lastPGI         = Payment::where('contract_id', $contract_id)->max('PGI_ID');
-        $payment->PGI_ID = $lastPGI ? $lastPGI + 1 : 1;
+        $payment->PGI_ID = Payment::maxPgiId((int) $contract_id) + 1;
         $payment->date   = $date ?? Carbon::now()->setTimezone('Asia/Yerevan')->format('Y.m.d');
         $payment->status = $status;
         $payment->discount_amount = ($payment->discount_amount ?? 0) + $discountAmount;

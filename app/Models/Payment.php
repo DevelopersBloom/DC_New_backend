@@ -73,4 +73,11 @@ class Payment extends Model
     {
         return $this->hasMany(PaymentEntry::class);
     }
+
+    public static function maxPgiId(int $contractId): int
+    {
+        return (int) static::withTrashed()
+            ->where('contract_id', $contractId)
+            ->max(\Illuminate\Support\Facades\DB::raw('CAST(PGI_ID AS UNSIGNED)'));
+    }
 }
