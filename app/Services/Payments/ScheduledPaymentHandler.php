@@ -142,9 +142,6 @@ class ScheduledPaymentHandler
         $state    = $this->scheduleState($contract, $pendingPrincipalReductions, $now);
         foreach ($payments as $payment) {
             $payment     = $this->normalizePaymentDates($payment, $contract);
-
-            $paymentDate = Carbon::parse($payment->calendar_due_date ?: $payment->to_date)->startOfDay();
-            $fromDate    = Carbon::parse($payment->from_date)->startOfDay();
             $rowState    = $state[$payment->id] ?? null;
 
             // amount stays gross (interest + full principal_payment) on every row, SOONER
@@ -153,14 +150,7 @@ class ScheduledPaymentHandler
             // A row with its principal paid early still owes its period interest, so it
             // is closed by recordEntry once that interest is paid, not here.
             $principal = (float) $payment->principal_payment;
-            $interest = self::periodInterest(
-                $fromDate,
-                $paymentDate,
-                (int) ($payment->days ?? 0),
-                $rowState['opening'] ?? $balance,
-                $rowState['reductions'] ?? [],
-                $rate / 100
-            );
+            $interest = self::rowPeriodInterest($payment, $rowState, $balance, $rate);
             $interestEntries = $payment->entries()->get();
 
             // Real cash already collected (entries) is netted out downstream by every other
@@ -191,6 +181,38 @@ class ScheduledPaymentHandler
             $payment->remaining = $rowState['ending'] ?? round($balance, 10);
             $payment->save();
         }
+    }
+
+    public function periodInterestByRow(Contract $contract, $payments, $date): array
+    {
+        $payments = collect($payments)->where('status', 'initial')
+            ->sortBy(fn ($p) => [$p->date, $p->id ?? 0])
+            ->values();
+
+        $balance = (float) $contract->provided_amount;
+        $rate    = (float) $contract->interest_rate;
+        $now     = Carbon::parse($date)->startOfDay();
+        $state   = $this->scheduleState($contract, [], $now);
+
+        $result = [];
+        foreach ($payments as $payment) {
+            $payment = $this->normalizePaymentDates(clone $payment, $contract);
+            $result[$payment->id] = self::rowPeriodInterest($payment, $state[$payment->id] ?? null, $balance, $rate);
+        }
+
+        return $result;
+    }
+
+    private static function rowPeriodInterest($payment, ?array $rowState, float $balance, float $rate): float
+    {
+        return self::periodInterest(
+            Carbon::parse($payment->from_date)->startOfDay(),
+            Carbon::parse($payment->calendar_due_date ?: $payment->to_date)->startOfDay(),
+            (int) ($payment->days ?? 0),
+            $rowState['opening'] ?? $balance,
+            $rowState['reductions'] ?? [],
+            $rate / 100
+        );
     }
 
     /**
