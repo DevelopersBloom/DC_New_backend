@@ -1186,10 +1186,12 @@ class FileController extends Controller
                 ->select('amount')
                 ->first();
             $lumpAmountValue = $lumpAmount?->amount ?? 0;
-            $amount1 = $this->makeMoney($order->amount - $lumpAmountValue);
+            $amount1Value = $order->amount - $lumpAmountValue;
         } else {
-            $amount1 = $this->makeMoney($order->amount);
+            $amount1Value = $order->amount;
         }
+        // Orders print the luma too (bank orders keep decimals; cash ones are whole dram).
+        $amount1 = $this->makeMoney($amount1Value, false, true);
         $user = $order->user ?? \App\Models\User::first();
         $client = $contract?->client;
         $passportDate = $client?->passport_validity
@@ -1203,7 +1205,7 @@ class FileController extends Controller
 
         $templateProcessor->setValues([
             'amount1' => $amount1,
-            'amount2' => $this->makeMoney($order->amount),
+            'amount2' => $this->makeMoney($order->amount, false, true),
             'rep_id' => 2211,
             'num' => $contract->num ?? null,
             'order' => $order->order,
@@ -1213,8 +1215,8 @@ class FileController extends Controller
             'client' => $client ? ($client->type === 'legal' ? $client->company_name : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')) : null,
             'contract_id' => $contract->num ?? null,
             'purpose' => $order->purpose,
-            'amount1_text' => $this->numberToText((float) str_replace([' ', ',','.'], ['', '',''], $amount1)),
-            'amount2_text' => $this->numberToText($order->amount),
+            'amount1_text' => $this->numberToText($amount1Value, true),
+            'amount2_text' => $this->numberToText($order->amount, true),
             'phone' => $client?->phone,
             'executor' => $user ? $user->name . ' ' . $user->surname : null,
             'basis' => $basis ?: null,
@@ -1253,7 +1255,7 @@ class FileController extends Controller
         ]));
 
         $templateProcessor->setValues([
-            'amount' => isset($order->amount) ? $this->makeMoney($order->amount) : null,
+            'amount' => isset($order->amount) ? $this->makeMoney($order->amount, false, true) : null,
             'purpose' => $order->purpose ?? null,
             'rep_id' => $order->rep_id ?? null,
             'order' => $order->order ?? null,
@@ -1271,7 +1273,7 @@ class FileController extends Controller
             'cl_iss' => $client?->passport_issued ?? null,
             'basis' => $order->basis ?? ($basis ?: null),
             'account_number' => $order->account_number ?? $client?->account_number ?? $client?->card_number ?? null,
-            'amount_text' => isset($order->amount) ? $this->numberToText($order->amount) : null,
+            'amount_text' => isset($order->amount) ? $this->numberToText($order->amount, true) : null,
             'executor' => $user ? $user->name . ' ' . $user->surname : null,
         ]);
 
@@ -1293,12 +1295,12 @@ class FileController extends Controller
         $templateProcessor = new TemplateProcessor(public_path('/files/cost_in_template.docx'));
         $order = Order::where('id', $id)->first();
         $templateProcessor->setValues([
-            'amount' => $this->makeMoney($order->amount),
+            'amount' => $this->makeMoney($order->amount, false, true),
             'receiver' => $order->receiver,
             'order' => $order->order,
             'date' => Carbon::parse($order->date)->format('d.m.Y'),
             'purpose' => $order->purpose,
-            'amount_text' => $this->numberToText($order->amount),
+            'amount_text' => $this->numberToText($order->amount, true),
         ]);
         $filename = time() . 'cost_order_in.docx';
         $pathToSave = public_path('/files/download/' . $filename);
