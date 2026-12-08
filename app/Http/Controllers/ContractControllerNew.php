@@ -960,6 +960,50 @@ class ContractControllerNew extends Controller
         return $response;
     }
 
+    /**
+     * Agreement (Համաձայնագիր) for a re-provide that has not happened yet, so the client can sign it
+     * first. Runs the real re-provide inside a transaction, renders the agreement it produced and
+     * rolls everything back: same checks, same schedule, same number as the real one will get
+     * (as long as the contract does not change in between).
+     */
+    public function previewReprovideAgreement(Request $request)
+    {
+        if (!ContractAgreement::available()) {
+            return response()->json(['message' => 'Agreements are not available: the contract_agreements table is missing.'], 422);
+        }
+
+        $outerLevel = DB::transactionLevel();
+        DB::beginTransaction();
+        try {
+            Contract::whereKey($request->input('contract_id'))->lockForUpdate()->first();
+
+            $response = $this->processReprovide($request);
+            if ($response->getStatusCode() !== 200) {
+                return $response;
+            }
+
+            $agreementId = $response->getData(true)['agreement_id'] ?? null;
+            $agreement = ContractAgreement::with('contract')->findOrFail($agreementId);
+            [$path, $fileName] = app(FileController::class)->generateAgreementDocx($agreement);
+            $contractId = $agreement->contract_id;
+            $num = $agreement->num;
+        } finally {
+            // Nothing of the dry run may survive, whatever happened above.
+            while (DB::transactionLevel() > $outerLevel) {
+                DB::rollBack();
+            }
+        }
+
+        $this->activityService->log(
+            'download_contract_file',
+            "Agreement preview #{$num} before re-provide",
+            Contract::class,
+            $contractId
+        );
+
+        return response()->download($path, $fileName)->deleteFileAfterSend(true);
+    }
+
     private function processReprovide(Request $request): JsonResponse
     {
         $validatedData = $request->validate([

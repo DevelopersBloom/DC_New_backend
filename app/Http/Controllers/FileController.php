@@ -605,7 +605,7 @@ class FileController extends Controller
             : 'agreement_gold_template.docx';
     }
 
-    private function generateAgreementDocx(ContractAgreement $agreement): array
+    public function generateAgreementDocx(ContractAgreement $agreement): array
     {
         $contract = $agreement->contract;
         $contract->loadMissing(['client', 'items.category']);

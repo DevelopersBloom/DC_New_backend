@@ -358,6 +358,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
        Route::get('/{contract_id}',[NoteController::class,'index'])->middleware('can:view_notes');
        Route::post('/',[NoteController::class,'store'])->middleware('can:create_note');
        Route::put('/{id}',[NoteController::class,'update'])->middleware('can:update_note');
+        Route::post('/reprovide-amount/preview', [ContractControllerNew::class, 'previewReprovideAgreement'])->middleware('can:reprovide_contract_amount');
        Route::delete('/{id}',[NoteController::class,'destroy'])->middleware('can:delete_note');
     });
     Route::get('/rates',[RateController::class,'getRates']);
