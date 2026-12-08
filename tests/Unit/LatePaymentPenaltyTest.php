@@ -1,0 +1,120 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Models\Client;
+use App\Models\Contract;
+use App\Models\Payment;
+use App\Models\User;
+use App\Services\ContractService;
+use App\Services\Payments\PaymentService;
+use App\Traits\ContractTrait;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * B05 (owner: option A): a late payment's penalty is charged on the row amounts
+ * after the late-interest recalculation, and the penalty shown before the
+ * payment (calculateCurrentPayment / payoff quote) is that same penalty. Paying
+ * what was shown settles the overdue rows, interest first, then principal.
+ *
+ * 120,000 at 0.15 %/day, 3 months from 2026-09-01; rows 1 and 2 overdue on 11-03.
+ * Bare contract/client rows (no reference data locally): strict mode and FK checks
+ * are relaxed for this session; DatabaseTransactions rolls everything back.
+ */
+class LatePaymentPenaltyTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Contract $contract;
+    private object $calc;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        DB::statement("SET SESSION sql_mode = ''");
+        DB::statement('SET FOREIGN_KEY_CHECKS = 0');
+
+        $user = User::first() ?? tap(new User(), fn ($u) => $u->forceFill(['id' => 1, 'pawnshop_id' => 1]));
+        Auth::setUser($user);
+
+        $client = new Client();
+        $client->forceFill(['name' => 'Late', 'surname' => 'Penalty'])->saveQuietly();
+
+        $this->contract = new Contract();
+        $this->contract->forceFill([
+            'client_id' => $client->id,
+            'provided_amount' => 120000, 'left' => 120000, 'mother' => 120000, 'estimated_amount' => 160000,
+            'interest_rate' => 0.15, 'penalty' => 0.1, 'lump_rate' => 2.5,
+            'payment_type' => 'amortized', 'deadline_days' => 3, 'status' => 'initial',
+            'date' => '2026-09-01', 'provided_at' => '2026-09-01', 'deadline' => '2026-12-01',
+        ]);
+        $this->contract->saveQuietly();
+
+        $service = app(ContractService::class);
+        $build = new \ReflectionMethod($service, 'createAnnuityPayment');
+        $build->setAccessible(true);
+        $build->invoke($service, $this->contract, '2026-09-01', 1, 3);
+        Payment::where('contract_id', $this->contract->id)->orderByDesc('id')->first()->update(['last_payment' => 1]);
+
+        $this->calc = new class {
+            use ContractTrait;
+        };
+    }
+
+    protected function tearDown(): void
+    {
+        DB::statement('SET FOREIGN_KEY_CHECKS = 1');
+        parent::tearDown();
+    }
+
+    private function rows()
+    {
+        return Payment::where('contract_id', $this->contract->id)->where('type', 'regular')->orderBy('id')->get();
+    }
+
+    public function test_paying_the_shown_amount_settles_the_overdue_rows(): void
+    {
+        $date    = '2026-11-03';
+        $current = $this->calc->calculateCurrentPayment(Contract::find($this->contract->id), $date);
+        [$row1, $row2] = $this->rows();
+
+        // Recalculated: row 2 carries row 1's unpaid principal until the payment date.
+        $this->assertEqualsWithDelta(5760.00, 120000 * 0.0015 * 32, 0.01);
+        $amount = (float) $current['penalty_amount']
+            + 5400.00 + (float) $row1->principal_payment
+            + 5760.00 + (float) $row2->principal_payment;
+
+        $result = app(PaymentService::class)->processPayments(
+            Contract::find($this->contract->id), $amount, null, false,
+            Payment::where('contract_id', $this->contract->id)->where('type', 'regular')->where('status', 'initial')
+                ->orderBy('date')->orderBy('id')->get(),
+            999999, null, false, (float) $current['interest_amount'], false, $date, 'prepayment'
+        );
+
+        $this->assertEqualsWithDelta((float) $current['penalty_amount'], $result['penalty'], 0.01, 'charged penalty differs from the shown one');
+        $this->assertEqualsWithDelta(11160.00, $result['interest_amount'], 0.01);
+        [$row1, $row2] = $this->rows();
+        $this->assertSame('completed', $row1->status);
+        $this->assertSame('completed', $row2->status, 'row 2 left overdue');
+        $this->assertEqualsWithDelta(5760.00, (float) $row2->entries()->sum('interest_amount'), 0.01);
+        $this->assertEqualsWithDelta(0.0, $result['partial_amount'], 0.01);
+    }
+
+    public function test_full_payoff_charges_the_quoted_penalty_and_interest(): void
+    {
+        $date  = '2026-11-15';
+        $quote = $this->calc->calculateFullPaymentQuote(Contract::find($this->contract->id), $date);
+
+        $result = app(PaymentService::class)->processFullPayment(
+            Contract::find($this->contract->id), $quote['full_payment_amount'], null, false, 999999, $date
+        );
+
+        $this->assertEqualsWithDelta(13500.00, $quote['interest_amount'], 0.01);
+        $this->assertEqualsWithDelta($quote['penalty_amount'], (float) $result['penalty_amount'], 0.01);
+        $this->assertEqualsWithDelta($quote['interest_amount'], (float) $result['interest_amount'], 0.01);
+    }
+}

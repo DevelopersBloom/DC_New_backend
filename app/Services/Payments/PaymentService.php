@@ -665,11 +665,10 @@ class PaymentService
             ->where('journalable_id', $contract->id)
             ->first();
 
-        // ── Penalty first, same as processPayments() — settled out of the cash
-        //    received before principal/interest are derived from what's left.
-        //    Must run before the initial-payments delete below, since countPenalty()
-        //    determines overdue amounts from those same status='initial' rows. ──
-        $penaltyResult = $this->countPenalty($contract->id, $date);
+
+        $penaltyResult = $this->countPenalty(
+            $contract->id, $date, $this->lateRecalculatedRows($contract, $this->openRegularRows($contract), $date ?? now()->toDateString())['amount']
+        );
         $penaltyDue    = (float) $penaltyResult['penalty_amount'];
         $payedPenalty  = 0.0;
         $cashAfterPenalty = $amount;
@@ -938,6 +937,17 @@ class PaymentService
         return $ids->count();
     }
 
+    /** Open regular schedule rows, the set the late-interest recalculation works on. */
+    private function openRegularRows($contract)
+    {
+        return Payment::where('contract_id', $contract->id)
+            ->where('type', 'regular')
+            ->where('status', 'initial')
+            ->orderBy('to_date')
+            ->orderBy('id')
+            ->get();
+    }
+
     // ── Payment preview (read-only breakdown) ───────────────────────────────
 
     /**
@@ -963,7 +973,12 @@ class PaymentService
         $penaltyPaid     = 0.0;
 
         // ── Step 1: Penalty deduction ────────────────────────────────────────
-        $penaltyResult = $this->countPenalty($contract->id, $date);
+        // B05 (option A): as processPayments() charges it, after the late-interest
+        // recalculation (which it runs only with a date).
+        $lateAmounts = $date !== null
+            ? $this->lateRecalculatedRows($contract, $this->openRegularRows($contract), $date)['amount']
+            : [];
+        $penaltyResult = $this->countPenalty($contract->id, $date, $lateAmounts);
         $penalty = (float) ($penaltyResult['penalty_amount'] ?? 0);
 
         if ($penalty > 0) {

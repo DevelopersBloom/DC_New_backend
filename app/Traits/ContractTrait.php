@@ -330,8 +330,6 @@ trait ContractTrait
             ];
         }
 
-        $penaltyAmount = $this->countPenalty($contract->id, $calculationDate);
-        $penalty = $penaltyAmount['penalty_amount'];
         $contractEndDateRecord = Payment::where('last_payment', 1)
             ->where('contract_id', $contract->id)
             ->first();
@@ -350,12 +348,11 @@ trait ContractTrait
 //            ->orderBy('from_date', 'asc')
             ->get();
 
-        $lateRowInterest = [];
-        $calculationDay  = $calculationDate->toDateString();
-        if (\App\Services\Payments\LatePaymentInterestRecalculator::isLate($scheduledPayments, $calculationDay)) {
-            $lateRowInterest = app(\App\Services\Payments\ScheduledPaymentHandler::class)
-                ->periodInterestByRow($contract, $scheduledPayments, $calculationDay);
-        }
+        $lateRows        = $this->lateRecalculatedRows($contract, $scheduledPayments, $calculationDate->toDateString());
+        $lateRowInterest = $lateRows['interest'];
+
+        $penaltyAmount = $this->countPenalty($contract->id, $calculationDate, $lateRows['amount']);
+        $penalty = $penaltyAmount['penalty_amount'];
 
         $interestAmount = 0.0;
         $count = 0;
@@ -753,7 +750,46 @@ trait ContractTrait
 //            'parent_id' => $primary_parent_id
 //        ];
 //    }
-    public function countPenalty($contract_id, $import_date = null)
+    /**
+     * What processPayments()' late-interest recalculation (LatePaymentInterestRecalculator)
+     * makes of the open regular rows for a payment on $day, without writing it:
+     * 'interest' = each row's period interest, 'amount' = interest + principal of the
+     * rows it recalculates (period started before $day). Empty when that recalculation
+     * would not run: not amortized, or nothing is late.
+     *
+     * B04: quote interest on overdue principal. B05 (owner: option A): penalty on the
+     * recalculated row amounts, as processPayments() charges it.
+     *
+     * @return array{interest: array<int, float>, amount: array<int, float>}
+     */
+    public function lateRecalculatedRows($contract, $rows, string $day): array
+    {
+        $rows = collect($rows);
+        if ($contract->payment_type !== 'amortized'
+            || !\App\Services\Payments\LatePaymentInterestRecalculator::isLate($rows, $day)) {
+            return ['interest' => [], 'amount' => []];
+        }
+
+        $interest = app(\App\Services\Payments\ScheduledPaymentHandler::class)
+            ->periodInterestByRow($contract, $rows, $day);
+
+        $payDay = Carbon::parse($day)->startOfDay();
+        $amount = [];
+        foreach ($rows as $row) {
+            if (isset($interest[$row->id]) && Carbon::parse($row->from_date)->startOfDay()->lt($payDay)) {
+                $amount[$row->id] = $interest[$row->id] + (float) $row->principal_payment;
+            }
+        }
+
+        return ['interest' => $interest, 'amount' => $amount];
+    }
+
+    /**
+     * @param array<int, float> $amountOverrides row amounts to use instead of the stored
+     *        ones (see lateRecalculatedRows()), so a penalty shown or charged before the
+     *        late-interest recalculation equals the one charged after it.
+     */
+    public function countPenalty($contract_id, $import_date = null, array $amountOverrides = [])
     {
         $contract = Contract::find($contract_id);
 
@@ -804,7 +840,7 @@ trait ContractTrait
                 }
 
                 $paidEntriesAmount = PaymentEntry::where('payment_id', $payment->id)->sum('amount');
-                $debt = $payment->amount - $paidEntriesAmount;
+                $debt = (float) ($amountOverrides[$payment->id] ?? $payment->amount) - $paidEntriesAmount;
                 if ($now->gt($penalty_start_date) && $debt > 1000) {
                     $current_delay_days = $now->diffInDays($penalty_start_date);
 
