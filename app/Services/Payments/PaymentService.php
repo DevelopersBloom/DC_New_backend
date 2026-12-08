@@ -171,10 +171,34 @@ class PaymentService
                 }
             }
             // ── Handle leftover cash ─────────────────────────────────────────
-            // Prepayment/future-interest mechanisms only make sense when this
-            // payment is actually SOONER (R6) — a due-date/late leftover always
-            // follows R9/R11 (reduce upcoming principal + recalc) regardless of
-            // which mechanism the request asked for.
+            if ($amount > 0 && empty($processedPaymentIds)
+                && $timing === PaymentDateClassifier::SOONER
+                && $paymentMechanism === 'prepayment'
+                && $contract->payment_type === 'amortized') {
+                $nextRow = Payment::where('contract_id', $contract->id)
+                    ->where('type', 'regular')
+                    ->where('status', 'initial')
+                    ->orderBy('to_date')
+                    ->orderBy('id')
+                    ->first();
+
+                if ($nextRow) {
+                    $nextRow = $this->normalizePaymentDates($nextRow, $contract);
+                    $result  = $this->processSinglePayment(
+                        $contract, $nextRow, $amount, $payer, $cash, $deal_id,
+                        $forceScheduledForSelected, $interestAmount, $date, $paymentMechanism, $timing
+                    );
+
+                    $processedPaymentIds[] = $nextRow->id;
+                    $amount               = $result['amount'];
+                    $interest_amount      += $result['interest_amount'];
+                    $principal_amount     += $result['principal_amount'];
+                    $prepayment_principal += $result['prepayment_principal'] ?? 0;
+                    $prepayment_interest  += $result['prepayment_interest'] ?? 0;
+                    $interestAmount       -= $result['interest_amount'] ?? 0;
+                }
+            }
+
             if ($amount > 0) {
                 if ($timing === PaymentDateClassifier::SOONER && $paymentMechanism === 'prepayment') {
                     $extra = $this->prepaymentHandler->applyRemaining(
