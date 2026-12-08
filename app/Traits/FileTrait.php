@@ -207,7 +207,6 @@ trait FileTrait
         $order_id = $this->getOrder($request->cash,'in');
         $res = [
             'contract_id' => $contract->id,
-            'num' => $this->nextOrderNum('in', (bool) $request->cash),
             'type' => 'in',
             'title' => 'Օրդեր',
             'pawnshop_id' => auth()->user()->pawnshop_id,
@@ -221,7 +220,7 @@ trait FileTrait
             'filter' => $filter ?? null,
             'user_id' => auth()->id(),
         ];
-        $new_order = Order::create($res);
+        $new_order = $this->createNumberedOrder($res);
         return $new_order;
     }
 
@@ -233,7 +232,6 @@ trait FileTrait
         $order_id = $this->getOrder($cash,$type);
         $res = [
             'contract_id' => $contract->id,
-            'num' => $this->nextOrderNum($type, (bool) $cash),
             'type' => $type,
             'title' => 'Օրդեր',
             'pawnshop_id' => auth()->user()->pawnshop_id,
@@ -247,7 +245,7 @@ trait FileTrait
             'filter' => $filter,
             'user_id' => auth()->id(),
         ];
-        $new_order = Order::create($res);
+        $new_order = $this->createNumberedOrder($res);
         return $new_order;
     }
 

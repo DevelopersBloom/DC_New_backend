@@ -42,6 +42,8 @@ class Order extends Model
         'client_id',
         'cashbox',
         'num',
+        'num_series',
+        'num_seq',
         'cash',
         'filter',
         'user_id',

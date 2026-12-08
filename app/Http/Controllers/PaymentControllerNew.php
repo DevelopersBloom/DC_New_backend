@@ -892,7 +892,6 @@ class PaymentControllerNew extends Controller
         $order_id = $this->getOrder($cash,'in');
         $res = [
             'contract_id' => $contract->id,
-            'num' => $this->nextOrderNum('in', (bool) $cash),
             'type' => 'in',
             'title' => 'Օրդեր',
             'pawnshop_id' => auth()->user()->pawnshop_id,
@@ -906,7 +905,7 @@ class PaymentControllerNew extends Controller
             'filter' => Order::PARTIAL_FILTER,
             'user_id' => auth()->id(),
         ];
-        $new_order = Order::create($res);
+        $new_order = $this->createNumberedOrder($res);
         $history = History::create([
             'amount' => $partialAmount,
             'user_id' => auth()->user()->id,
@@ -997,12 +996,11 @@ class PaymentControllerNew extends Controller
                 'receiver' => $buyerInfo,
                 'purpose' => Order::EXECUTION_PURPOSE,
                 'client_name' => $client_name,
-                'num' => $this->nextOrderNum('in', (bool) $cash),
                 'cash' => $cash,
                 'filter' => Order::EXPENSE_FILTER,
                 'user_id' => auth()->id(),
             ];
-            $order = Order::create($res);
+            $order = $this->createNumberedOrder($res);
             $type = HistoryType::where('name', 'execution')->first();
 
             $history = History::create([
