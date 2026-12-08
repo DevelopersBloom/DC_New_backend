@@ -977,7 +977,7 @@ class ContractControllerNew extends Controller
         try {
             Contract::whereKey($request->input('contract_id'))->lockForUpdate()->first();
 
-            $response = $this->processReprovide($request);
+            $response = $this->processReprovide($request, preview: true);
             if ($response->getStatusCode() !== 200) {
                 return $response;
             }
@@ -987,6 +987,7 @@ class ContractControllerNew extends Controller
             [$path, $fileName] = app(FileController::class)->generateAgreementDocx($agreement);
             $contractId = $agreement->contract_id;
             $num = $agreement->num;
+            $interestOverLimit = $response->getData(true)['interest_over_limit'] ?? null;
         } finally {
             // Nothing of the dry run may survive, whatever happened above.
             while (DB::transactionLevel() > $outerLevel) {
@@ -1001,10 +1002,21 @@ class ContractControllerNew extends Controller
             $contractId
         );
 
-        return response()->download($path, $fileName)->deleteFileAfterSend(true);
+        $download = response()->download($path, $fileName)->deleteFileAfterSend(true);
+        if ($interestOverLimit !== null) {
+            // The agreement can be printed, but the real re-provide will be refused until the
+            // interest is paid down; the frontend warns with this.
+            $download->headers->set('X-Reprovide-Interest-Over-Limit', (string) $interestOverLimit);
+        }
+
+        return $download;
     }
 
-    private function processReprovide(Request $request): JsonResponse
+    /**
+     * @param bool $preview Agreement preview (previewReprovideAgreement): the 20,000 AMD interest
+     *                      limit does not block it, it is reported as interest_over_limit instead.
+     */
+    private function processReprovide(Request $request, bool $preview = false): JsonResponse
     {
         $validatedData = $request->validate([
             'contract_id'     => 'required|integer|exists:contracts,id',
@@ -1083,7 +1095,8 @@ class ContractControllerNew extends Controller
         $interestAmount = $this->calculateCurrentPayment($contract)['interest_amount'];
 
 
-        if ($interestAmount > 20000) {
+        $interestOverLimit = $interestAmount > 20000 ? round($interestAmount, 2) : null;
+        if ($interestOverLimit !== null && !$preview) {
             return response()->json([
                 'message' => 'Interest (' . number_format($interestAmount, 2) . ' AMD) exceeds the 20,000 AMD limit for re-provide.',
             ], 422);
@@ -1223,6 +1236,9 @@ class ContractControllerNew extends Controller
                 'delta'        => $delta,
                 'agreement_id' => $agreement?->id,
             ];
+            if ($preview) {
+                $successPayload['interest_over_limit'] = $interestOverLimit;
+            }
 
             $idempotencyKey = $request->header('Idempotency-Key');
             if ($idempotencyKey) {

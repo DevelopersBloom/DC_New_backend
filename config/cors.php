@@ -26,7 +26,7 @@ return [
 
     'allowed_headers' => ['*'],
 
-    'exposed_headers' => ['Content-Disposition'],
+    'exposed_headers' => ['Content-Disposition', 'X-Reprovide-Interest-Over-Limit'],
 
     'max_age' => 0,
 
