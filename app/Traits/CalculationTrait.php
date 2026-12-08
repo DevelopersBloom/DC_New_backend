@@ -34,8 +34,24 @@ trait CalculationTrait
         90  => 'իննսուն',
         100 => 'հարյուր'
     ];
-    public function makeMoney($money, $with_sign = false): string
+    /**
+     * Formats money with "." between thousands: 1234567 → 1.234.567.
+     *
+     * $decimals = true keeps the luma instead of cutting them off, rounded to
+     * 2 places and shown after a comma only when they are not zero:
+     * 1234.43 → 1.234,43, 1234.00 → 1.234. Without it the decimals are dropped
+     * (cast to int), as every older document expects.
+     */
+    public function makeMoney($money, $with_sign = false, bool $decimals = false): string
     {
+        if ($decimals) {
+            [$negative, $whole, $cents] = $this->splitMoney($money);
+            $result = ($negative ? '-' : '') . number_format($whole, 0, '', '.')
+                . ($cents ? ',' . sprintf('%02d', $cents) : '');
+
+            return $with_sign ? $result . '֏' : $result;
+        }
+
         $string = strval((int) $money);
         if (!$string) {
             $string = '0';
@@ -74,8 +90,32 @@ trait CalculationTrait
     //     $text = implode(' ',$arr);
     //     return $text;
     // }
-    public function numberToText($number)
+    /**
+     * Splits an amount into sign, whole dram and luma (0–99), rounded to 2 places.
+     *
+     * @return array{0: bool, 1: int, 2: int}
+     */
+    private function splitMoney($money): array
+    {
+        $totalCents = (int) round(abs((float) $money) * 100);
+
+        return [(float) $money < 0 && $totalCents > 0, intdiv($totalCents, 100), $totalCents % 100];
+    }
+
+    /**
+     * Amount in Armenian words. $decimals = true adds the luma as a fraction,
+     * 123.43 → "Հարյուր քսաներեք 43/100" (the templates add "ՀՀ դրամ" after it);
+     * without it the decimals are dropped, as every older document expects.
+     */
+    public function numberToText($number, bool $decimals = false)
 {
+    if ($decimals) {
+        [, $whole, $cents] = $this->splitMoney($number);
+        $text = $whole ? $this->numberToText($whole) : 'Զրո';
+
+        return $cents ? $text . ' ' . sprintf('%02d', $cents) . '/100' : $text;
+    }
+
     $number = (int) $number;
     $text = '';
 

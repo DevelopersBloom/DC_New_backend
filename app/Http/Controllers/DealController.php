@@ -394,9 +394,8 @@ DealController extends Controller
         if ($cash) {
             $amount = round($amount);
         }
-        return Order::create([
+        return $this->createNumberedOrder([
             'type' => $type,
-            'num' => $this->nextOrderNum($type, $cash),
             'title' => $title,
             'pawnshop_id' => auth()->user()->pawnshop_id,
             'order' => $order_id,

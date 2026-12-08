@@ -108,26 +108,9 @@ class ContractDetailResource extends JsonResource
                 'gender' => $this->client->gender,
                 'document_type' => $this->client->document_type,
             ],
-            'guarantors' => $this->guarantors->map(function ($guarantor) {
-                return [
-                    'id' => $guarantor->id,
-                    'name' => $guarantor->name,
-                    'surname' => $guarantor->surname,
-                    'middle_name' => $guarantor->middle_name,
-                    'phone' => $guarantor->phone,
-                    'passport_series' => $guarantor->passport_series,
-                ];
-            }),
-            'seller' => $this->seller ? [
-                'id'              => $this->seller->id,
-                'name'            => $this->seller->name,
-                'surname'         => $this->seller->surname,
-            ] : null,
-            'pledgee' => $this->pledgee ? [
-                'id'              => $this->pledgee->id,
-                'name'            => $this->pledgee->name,
-                'surname'         => $this->pledgee->surname,
-            ] : null,
+            'guarantors' => $this->guarantors->map(fn ($guarantor) => $this->personSummary($guarantor))->values(),
+            'seller' => $this->personSummary($this->seller),
+            'pledgee' => $this->personSummary($this->pledgee),
 
             'payments' => $this->payments->map(function ($payment) {
                 $entries        = $payment->relationLoaded('entries') ? $payment->entries : $payment->entries()->get();
@@ -305,6 +288,40 @@ class ContractDetailResource extends JsonResource
             'prepayments_total_principal' => $this->prepayments->where('status', 'unpaid')->sum(function ($prepayment) {
                 return $prepayment->principal_amount + $prepayment->partial_amount;
             }),
+        ];
+    }
+
+    /**
+     * A person linked to the contract (guarantor, seller, pledgor): the same
+     * fields for every role so the contract page can list them in one table.
+     */
+    private function personSummary($person): ?array
+    {
+        if (!$person) {
+            return null;
+        }
+
+        $address = collect([
+            $person->country ?? $person->actual_country,
+            $person->city ?? $person->actual_community,
+            $person->street ?? $person->actual_street_building,
+            $person->building,
+        ])->filter(fn ($part) => $part !== null && $part !== '')->implode(', ');
+
+        return [
+            'id'                 => $person->id,
+            'type'               => $person->type,
+            'name'               => $person->name,
+            'surname'            => $person->surname,
+            'middle_name'        => $person->middle_name,
+            'company_name'       => $person->company_name,
+            'display_name'       => $person->display_name,
+            'phone'              => $person->phone,
+            'additional_phone'   => $person->additional_phone,
+            'passport_series'    => $person->passport_series,
+            'social_card_number' => $person->social_card_number,
+            'tax_number'         => $person->tax_number,
+            'address'            => $address !== '' ? $address : null,
         ];
     }
 }

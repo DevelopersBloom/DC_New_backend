@@ -41,39 +41,34 @@ trait ContractTrait
 
         $lump_amount = floor($lump_amount_original / 10) * 10;
 
-        $lastNumber = $this->getLastOrderNumber();
-
-
+        // Order numbers are taken in createOrderHistoryEntry, only for the orders it
+        // actually creates (opening creates none; a 0 one-time fee is skipped).
         if ($isOpen) {
-            $numOutOpening = $this->formatOrderNumber(++$lastNumber, 'out', $cash);
             $this->createOrderHistoryEntry(
                 $contract, $client_id, $client_name,
                 'out', 'opening',
                 $contract->provided_amount, $cash,
                 Contract::CONTRACT_OPENING,
-                $numOutOpening, $pawnshop_id, $date, null
+                null, $pawnshop_id, $date, null
             );
         }
-        $numInOneTime = $this->formatOrderNumber(++$lastNumber, 'in', $cash);
         if ($lump_amount > 0) {
             $this->createOrderHistoryEntry(
                 $contract, $client_id, $client_name,
                 'in', 'one_time_payment',
                 $lump_amount, $cash,
                 Contract::LUMP_PAYMENT,
-                $numInOneTime, $pawnshop_id, $date,
+                null, $pawnshop_id, $date,
                 Order::ONE_TIME_PAYMENT_FILTER
             );
         }
 
-
-        $numOutMother = $this->formatOrderNumber(++$lastNumber, 'out', $cash);
         return $this->createOrderHistoryEntry(
             $contract, $client_id, $client_name,
             'out', 'mother_payment',
             $contract->provided_amount, $cash,
             Contract::MOTHER_AMOUNT_PAYMENT,
-            $numOutMother, $pawnshop_id, $date,
+            null, $pawnshop_id, $date,
             Order::MOTHER_PAYMENT
         );
     }
@@ -94,7 +89,6 @@ trait ContractTrait
         $pawnshop_id = null
     ): array {
         $cash = false;
-        $lastNumber = $this->getLastOrderNumber();
         $lumpDealId = null;
 
         $lump_rate = $contract->lump_rate;
@@ -102,46 +96,28 @@ trait ContractTrait
         $lump_amount = floor($lump_amount_original / 10) * 10;
 
         if ($lump_amount > 0) {
-            $numInOneTime = $this->formatOrderNumber(++$lastNumber, 'in', $cash);
             $lumpDealId = $this->createOrderHistoryEntry(
                 $contract, $client_id, $client_name,
                 'in', 'one_time_payment',
                 $lump_amount, $cash,
                 Contract::LUMP_PAYMENT,
-                $numInOneTime, $pawnshop_id, $date,
+                null, $pawnshop_id, $date,
                 Order::ONE_TIME_PAYMENT_FILTER
             );
         }
-
-        $numOutMother = $this->formatOrderNumber(++$lastNumber, 'out', $cash);
 
         $dealId = $this->createOrderHistoryEntry(
             $contract, $client_id, $client_name,
             'out', 'mother_payment',
             $deltaAmount, $cash,
             Contract::MOTHER_AMOUNT_PAYMENT,
-            $numOutMother, $pawnshop_id, $date,
+            null, $pawnshop_id, $date,
             Order::MOTHER_PAYMENT
         );
 
         return ['deal_id' => (int) $dealId, 'lump_deal_id' => $lumpDealId ? (int) $lumpDealId : null];
     }
 
-    private function getLastOrderNumber(): int
-    {
-        $last = Order::whereNotNull('num')->orderByDesc('id')->value('num');
-
-        return $last ? (int) preg_replace('/\D/', '', $last) : 0;
-    }
-    private function formatOrderNumber(int $number, string $direction, bool $isCash): string
-    {
-        $prefix = match($direction) {
-            'in'  => $isCash ? 'IN' : 'T-IN',
-            'out' => $isCash ? 'OUT' : 'T-OUT',
-        };
-
-        return $prefix . '-' . str_pad($number, 6, '0', STR_PAD_LEFT);
-    }
     private function createOrderAndHistoryEntry($contract, $client_id, $client_name, $cash, $category_id, $num = null, $pawnshop_id = null, $date = null)
     {
         $this->createOrderHistoryEntry(
@@ -150,19 +126,16 @@ trait ContractTrait
 
     }
 
+    /**
+     * $num is ignored: the order number is taken by createNumberedOrder (each prefix
+     * has its own sequence), and the opening entry creates no order at all.
+     */
     private function createOrderHistoryEntry($contract, $client_id, $client_name, $type, $historyTypeName, $amount, $cash, $purpose, $num = null, $pawnshop_id, $date = null,$filter=null)
     {
-        if ($historyTypeName !== 'opening') {
-            $lastNumber = $this->getLastOrderNumber();
-
-            $num = $this->formatOrderNumber(++$lastNumber, $type, $cash);
-        }
-
         $order_id = $this->getOrder($cash, $type, $pawnshop_id);
 
         if ($historyTypeName !== 'opening') {
-            $order = Order::create([
-                'num' => $num,
+            $order = $this->createNumberedOrder([
                 'contract_id' => $contract->id,
                 'type' => $type,
                 'title' => 'Օրդեր',

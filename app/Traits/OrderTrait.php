@@ -5,6 +5,7 @@ namespace App\Traits;
 use App\Models\Deal;
 use App\Models\Order;
 use App\Models\Pawnshop;
+use App\Services\DocumentNumberService;
 use Carbon\Carbon;
 
 trait OrderTrait
@@ -44,21 +45,12 @@ trait OrderTrait
     }
 
     /**
-     * Sequential accounting number for an order ("num" column), e.g. IN-000123 /
-     * T-IN-000123 / OUT-000123 / T-OUT-000123. The "T-" prefix marks non-cash
-     * (bank) orders. Kept in sync with ContractTrait::formatOrderNumber.
+     * Creates an order with its accounting number ("num", e.g. T-OUT-00444). Every
+     * order must be created through this, so each prefix keeps its own sequence.
      */
-    public function nextOrderNum(string $type, bool $cash): string
+    protected function createNumberedOrder(array $attributes): Order
     {
-        $direction = $type === 'in' ? 'in' : 'out';
-        $last = Order::whereNotNull('num')->orderByDesc('id')->value('num');
-        $lastNumber = $last ? (int) preg_replace('/\D/', '', $last) : 0;
-        $prefix = match ($direction) {
-            'in'  => $cash ? 'IN' : 'T-IN',
-            'out' => $cash ? 'OUT' : 'T-OUT',
-        };
-
-        return $prefix . '-' . str_pad((string) (++$lastNumber), 6, '0', STR_PAD_LEFT);
+        return app(DocumentNumberService::class)->createOrder($attributes);
     }
     private function createOrderAndDeal($order_id, string $type, ?string $title, $amount, $purpose, $receiver, $cash,$filter_type,$interestAmount = null,$clientId = null)
     {
@@ -68,9 +60,8 @@ trait OrderTrait
     }
     private function createOrder(string $type, ?string $title, $amount, $order_id, $purpose, $receiver,$cash)
     {
-        return Order::create([
+        return $this->createNumberedOrder([
             'type' => $type,
-            'num' => $this->nextOrderNum($type, $cash),
             'title' => $title,
             'pawnshop_id' => auth()->user()->pawnshop_id,
             'order' => $order_id,
