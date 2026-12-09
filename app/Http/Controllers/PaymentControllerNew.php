@@ -65,6 +65,10 @@ class PaymentControllerNew extends Controller
         if ($error = $this->postingDatePolicy->validate($date)) {
             return $error;
         }
+
+        if ($error = $this->laterOperationsError($contract, $date)) {
+            return $error;
+        }
         $current = $this->calculateCurrentPayment($contract, $date);
         $interestAmount = max(0.0, (float) ($current['interest_amount'] ?? 0));
         // Principal side of the threshold must be net of whatever the prepayment bucket
@@ -106,7 +110,8 @@ class PaymentControllerNew extends Controller
             // Row lock, then check again: a payoff that closed the contract while this
             // request was being prepared must not be followed by this payment.
             $contract = Contract::whereKey($contract->id)->lockForUpdate()->firstOrFail();
-            if ($error = $this->ensureContractOpenForPayment($contract)) {
+            if ($error = $this->ensureContractOpenForPayment($contract)
+                ?? $this->laterOperationsError($contract, $date)) {
                 DB::rollBack();
                 return $error;
             }
@@ -838,21 +843,31 @@ class PaymentControllerNew extends Controller
             ], 422);
         }
 
+        return $this->laterOperationsError($contract, $date);
+    }
+
+    /**
+     * B09 (Q14): a payment can only be the latest operation on the contract. An
+     * operation dated after $date was already split on the balance and schedule this
+     * payment would change, and nothing recalculates it. Same day is allowed.
+     */
+    private function laterOperationsError(Contract $contract, string $date): ?JsonResponse
+    {
         $laterOperation = \App\Models\Deal::where('contract_id', $contract->id)
             ->whereDate('date', '>', $date)
             ->orderBy('date')
             ->value('date');
 
-        if ($laterOperation) {
-            return response()->json([
-                'success'    => false,
-                'error_code' => 'LATER_OPERATIONS_EXIST',
-                'message'    => 'There are operations on this contract after ' . $date
-                    . ' (first on ' . Carbon::parse($laterOperation)->toDateString() . '). Reverse them first.',
-            ], 422);
+        if (!$laterOperation) {
+            return null;
         }
 
-        return null;
+        return response()->json([
+            'success'    => false,
+            'error_code' => 'LATER_OPERATIONS_EXIST',
+            'message'    => 'There are operations on this contract after ' . $date
+                . ' (first on ' . Carbon::parse($laterOperation)->toDateString() . '). Reverse them first.',
+        ], 422);
     }
     public function payPartial(Request $request): JsonResponse
     {
@@ -864,6 +879,10 @@ class PaymentControllerNew extends Controller
         }
 
         if ($error = $this->postingDatePolicy->validate($date)) {
+            return $error;
+        }
+
+        if ($error = $this->laterOperationsError(Contract::findOrFail($request->contract_id), $date)) {
             return $error;
         }
 
