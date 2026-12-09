@@ -56,18 +56,27 @@ class PaymentControllerNew extends Controller
     {
         $contract = Contract::findOrFail($request->contract_id);
         $date = $request->contract_created_date ?? now()->toDateString();
+        $idempotencyKey = $request->header('Idempotency-Key');
+        // Nothing has been written when a request is rejected: release the key so
+        // a corrected retry with the same key is processed instead of getting 409.
+        $reject = function (JsonResponse $response) use ($idempotencyKey): JsonResponse {
+            if ($idempotencyKey) {
+                IdempotencyKey::where('key', $idempotencyKey)->update(['locked_at' => null]);
+            }
+            return $response;
+        };
 
         // Before anything is calculated or forwarded to makeFullPayment().
         if ($error = $this->ensureContractOpenForPayment($contract)) {
-            return $error;
+            return $reject($error);
         }
 
         if ($error = $this->postingDatePolicy->validate($date)) {
-            return $error;
+            return $reject($error);
         }
 
         if ($error = $this->laterOperationsError($contract, $date)) {
-            return $error;
+            return $reject($error);
         }
         $current = $this->calculateCurrentPayment($contract, $date);
         $interestAmount = max(0.0, (float) ($current['interest_amount'] ?? 0));
@@ -113,7 +122,7 @@ class PaymentControllerNew extends Controller
             if ($error = $this->ensureContractOpenForPayment($contract)
                 ?? $this->laterOperationsError($contract, $date)) {
                 DB::rollBack();
-                return $error;
+                return $reject($error);
             }
 
             $amount = $request->amount;
@@ -352,14 +361,18 @@ class PaymentControllerNew extends Controller
             // client's reserve back to % × net as of the payment date.
             $this->syncClientReserveToTarget($contract->client_id, $date, $contract->id);
 
-            DB::commit();
-
             $successPayload = ['success' => true, 'message' => 'Successfully created payment...'];
-//            IdempotencyKey::where('key', $request->header('Idempotency-Key'))->update([
-//                'status_code' => 200,
-//                'response'    => json_encode($successPayload),
-//                'locked_at'   => null,
-//            ]);
+            // A retry with the same key gets this response back instead of a second
+            // payment. Stored in the payment's transaction: both are saved or neither.
+            if ($idempotencyKey) {
+                IdempotencyKey::where('key', $idempotencyKey)->update([
+                    'status_code' => 200,
+                    'response'    => json_encode($successPayload),
+                    'locked_at'   => null,
+                ]);
+            }
+
+            DB::commit();
 
             if ($date < now()->toDateString()) {
                 $lastCalculatedDate = DocumentJournal::where('journalable_id', $journal->id)

@@ -40,7 +40,7 @@ class PaymentBeforeLaterOperationTest extends TestCase
         $contract = $this->disbursedContract();
         $this->postJson('/api/contracts/make-payment', [
             'contract_id' => $contract->id, 'amount' => 1000, 'cash' => false,
-        ], $this->h)->assertOk();
+        ], $this->h + $this->key())->assertOk();
 
         Deal::where('contract_id', $contract->id)->where('filter_type', 'payment')
             ->update(['date' => now()->addDay()->toDateString()]);
@@ -69,7 +69,7 @@ class PaymentBeforeLaterOperationTest extends TestCase
         foreach ([1000, 2000] as $amount) {
             $this->postJson('/api/contracts/make-payment', [
                 'contract_id' => $contract->id, 'amount' => $amount, 'cash' => false,
-            ], $this->h)->assertOk();
+            ], $this->h + $this->key())->assertOk();
         }
 
         $this->assertSame(2, Deal::where('contract_id', $contract->id)->where('filter_type', 'payment')->count());
@@ -79,11 +79,17 @@ class PaymentBeforeLaterOperationTest extends TestCase
     {
         $before = $this->state($contract);
 
-        $this->postJson($url, ['contract_id' => $contract->id, 'amount' => 1000, 'cash' => false], $this->h)
+        $this->postJson($url, ['contract_id' => $contract->id, 'amount' => 1000, 'cash' => false], $this->h + $this->key())
             ->assertStatus(422)
             ->assertJsonPath('error_code', 'LATER_OPERATIONS_EXIST');
 
         $this->assertEquals($before, $this->state($contract), 'something was booked');
+    }
+
+    /** make-payment requires an Idempotency-Key (B13); a new one per request. */
+    private function key(): array
+    {
+        return ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()];
     }
 
     private function state(Contract $contract): array

@@ -94,14 +94,14 @@ class PaymentOnClosedContractTest extends TestCase
 
         $this->postJson('/api/contracts/make-payment', [
             'contract_id' => $contract->id, 'amount' => 1000, 'cash' => false,
-        ], $this->h)->assertOk();
+        ], $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()])->assertOk();
     }
 
     private function assertRefused(Contract $contract, string $url, string $errorCode): void
     {
         $before = $this->state($contract);
 
-        // make-full-payment requires an Idempotency-Key; the other two ignore it.
+        // make-payment and make-full-payment require an Idempotency-Key.
         $headers = $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()];
 
         $this->postJson($url, ['contract_id' => $contract->id, 'amount' => 1000, 'cash' => false], $headers)

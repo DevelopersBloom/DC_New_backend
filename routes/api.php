@@ -315,7 +315,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::post('/{id}/cancel', [ContractControllerNew::class, 'cancel'])->whereNumber('id')->middleware('can:cancel_contract');
         Route::get('/{id}/mother-amount-to-pay', [ContractControllerNew::class, 'motherAmountToPay'])->middleware('can:view_contracts');
         Route::get('/{id}/full-payment-amount', [ContractControllerNew::class, 'fullPaymentAmount'])->middleware('can:view_contracts');
-        Route::post('/make-payment', [PaymentControllerNew::class, 'makePayment'])->middleware(['can:make_contract_payment']);//'idempotent:contracts.make-payment'
+        Route::post('/make-payment', [PaymentControllerNew::class, 'makePayment'])->middleware(['can:make_contract_payment', 'idempotent:contracts.make-payment']);
         Route::post('/make-partial-payment',[PaymentControllerNew::class,'payPartial'])->middleware('can:make_partial_contract_payment');
         Route::post('/execute',[PaymentControllerNew::class,'executeItem'])->middleware('can:execute_contract_item');
         Route::post('/recalculate-schedule', [PaymentControllerNew::class, 'recalculateSchedule'])->middleware('can:calculate_contract_interest');

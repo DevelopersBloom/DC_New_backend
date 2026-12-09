@@ -38,7 +38,7 @@ class PayoffWithPrepaymentTest extends TestCase
         // Early payment on the disbursement day: it stays in the prepayment bucket (B06).
         $this->postJson('/api/contracts/make-payment', [
             'contract_id' => $contract->id, 'amount' => 10000, 'cash' => false,
-        ], $this->h)->assertOk();
+        ], $this->h + ['Idempotency-Key' => (string) \Illuminate\Support\Str::uuid()])->assertOk();
         $this->assertGreaterThan(0, Prepayment::where('contract_id', $contract->id)->where('status', 'unpaid')->count());
 
         $loan  = (float) Contract::findOrFail($contract->id)->provided_amount;
