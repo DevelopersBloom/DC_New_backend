@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\Deal;
 use App\Models\DocumentJournal;
 use App\Models\Payment;
+use App\Models\PaymentEntry;
 use App\Models\User;
 use App\Services\ContractService;
 use App\Services\Payments\PaymentService;
@@ -138,5 +139,22 @@ class LatePaymentPenaltyTest extends TestCase
         $this->assertEqualsWithDelta(13500.00, $quote['interest_amount'], 0.01);
         $this->assertEqualsWithDelta($quote['penalty_amount'], (float) $result['penalty_amount'], 0.01);
         $this->assertEqualsWithDelta($quote['interest_amount'], (float) $result['interest_amount'], 0.01);
+    }
+
+    /** B12: the payoff's entries are the money received, with the penalty in them once. */
+    public function test_full_payoff_entries_count_the_penalty_once(): void
+    {
+        $date   = '2026-11-15';
+        $quote  = $this->calc->calculateFullPaymentQuote(Contract::find($this->contract->id), $date);
+        $dealId = $this->deal('full_payment', $date);
+        $this->assertGreaterThan(0, $quote['penalty_amount']);
+
+        app(PaymentService::class)->processFullPayment(
+            Contract::find($this->contract->id), $quote['full_payment_amount'], null, false, $dealId, $date
+        );
+
+        $entries = PaymentEntry::where('deal_id', $dealId);
+        $this->assertEqualsWithDelta($quote['full_payment_amount'], (float) (clone $entries)->sum('amount'), 0.01, 'entries differ from the money received');
+        $this->assertEqualsWithDelta($quote['penalty_amount'], (float) (clone $entries)->sum('penalty_amount'), 0.01, 'penalty entered more than once');
     }
 }

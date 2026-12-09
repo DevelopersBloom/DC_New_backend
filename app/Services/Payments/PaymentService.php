@@ -786,6 +786,9 @@ class PaymentService
             $contract->id, $amount, 'full', $payer, $cash, $history, $deal_id, $date
         );
 
+        // B12: the penalty already has its own entry (processPenalty() above), so this
+        // one holds only what went to principal and interest — with the penalty in it
+        // too, the deal's entries came to the cash received plus the penalty again.
         PaymentEntry::create([
             'payment_id'       => $payment,
             'contract_id'      => $contract->id,
@@ -793,10 +796,10 @@ class PaymentService
             'pawnshop_id'      => auth()->user()->pawnshop_id ?? 1,
             'user_id'          => auth()->id() ?? 1,
             'reference'        => Str::uuid(),
-            'amount'           => $amount,
+            'amount'           => $cashAfterPenalty,
             'principal_amount' => $providedAmount,
             'interest_amount'  => $interestAmount,
-            'penalty_amount'   => $payedPenalty,
+            'penalty_amount'   => 0,
             'balance_before'   => $providedAmount,
             'balance_after'    => 0,
             'document_type'    => 'full_payment',
