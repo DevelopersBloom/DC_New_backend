@@ -910,9 +910,7 @@ class   ContractService
         $paymentDay = (int) ($contract->payment_day ?? 0);
         if ($paymentDay >= 1 && $paymentDay <= 28) {
             $loanAmount       = (float) $contract->provided_amount;
-            $feeAnnualPercent = $contract->service_fee
-                ? (float) $contract->service_fee
-                : 0.0;
+            $feeAnnualPercent = (float) ($contract->fee_annual_rate ?? 0);
             $disbursementDate = $import_date
                 ? Carbon::parse($import_date)
                 : Carbon::parse($contract->date);

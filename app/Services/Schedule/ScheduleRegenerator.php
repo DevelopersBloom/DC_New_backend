@@ -246,7 +246,7 @@ class ScheduleRegenerator
             $newRows = $this->calculator->build(
                 $balance,
                 (float) $contract->interest_rate,
-                (float) ($contract->service_fee ?: 0),
+                (float) ($contract->fee_annual_rate ?? 0),
                 $periodStart,
                 $calendarStart,
                 Carbon::parse($contract->deadline, 'Asia/Yerevan')
