@@ -7,6 +7,7 @@ use App\Models\History;
 use App\Models\HistoryType;
 use App\Models\Payment;
 use App\Services\Payments\PaymentService;
+use Illuminate\Support\Facades\DB;
 
 class DiscountService
 {
@@ -16,37 +17,48 @@ class DiscountService
         $this->paymentService = $paymentService;
     }
 
-    public function requestDiscount(array $data)
+    /**
+     * B11 (owner: every discount waits for approval): the request only records the
+     * discount; nothing is applied until processDiscountResponse() accepts it.
+     */
+    public function requestDiscount(array $data): Discount
     {
-        //$status = $data['amount'] <= 5000 ? Discount::ACCEPTED : Discount::PENDING;
-        $status = Discount::ACCEPTED;
-        $discount =  Discount::create([
+        return Discount::create([
             'amount' => $data['amount'],
             'user_id' => Auth()->user()->id,
             'contract_id' => $data['contract_id'],
             'pawnshop_id' => Auth()->user()->pawnshop_id,
-            'status' => $status,
+            'status' => Discount::PENDING,
         ]);
-         if ($status === Discount::ACCEPTED) {
-             $discountHistory = $this->applyDiscount($discount->contract, $discount->amount);
-             $discount->history = $discountHistory;
-             $discount->save();
-             $this->createHistory($discount);
-         }
     }
 
-    public function processDiscountResponse(Discount $discount,string $answer)
+    /**
+     * Answers a pending discount once. Accepting applies it and keeps what was changed
+     * in history, which AdminControllerNew::deleteDiscount() uses to put it back.
+     *
+     * @return Discount|null null when the discount was already answered
+     */
+    public function processDiscountResponse(Discount $discount, string $answer): ?Discount
     {
-        $discount->update([
-            'status' =>  $answer === 'accept' ? Discount::ACCEPTED : Discount::REJECTED
-        ]);
-        if ($answer === 'accept') {
-            $contract = $discount->contract;
-            $discountAmount = $discount->amount;
-            $this->applyDiscount($contract, $discountAmount);
+        return DB::transaction(function () use ($discount, $answer) {
+            // Locked and checked again: two approvals at once must not both apply it.
+            $discount = Discount::whereKey($discount->id)->lockForUpdate()->first();
+            if (!$discount || $discount->status !== Discount::PENDING) {
+                return null;
+            }
+
+            if ($answer !== 'accept') {
+                $discount->update(['status' => Discount::REJECTED]);
+                return $discount;
+            }
+
+            $discount->history = $this->applyDiscount($discount->contract, $discount->amount);
+            $discount->status = Discount::ACCEPTED;
+            $discount->save();
             $this->createHistory($discount);
-        }
-        return $discount;
+
+            return $discount;
+        });
     }
 
     private function applyDiscount($contract, $discountAmount)
@@ -56,9 +68,10 @@ class DiscountService
         $history = [];
 
         if ($penaltyAmount > 0 && $discountAmount > 0) {
-            $cash = true;
-            $payer = auth()->user() ?? null;
-            $discount = $this->paymentService->processPenalty($contract->id, $discountAmount, $penaltyAmount, $payer, $cash,null,$penalty['parent_id'],true);
+            // B11: no money comes in — not cash, no payer (it was the employee). The
+            // penalty Payment row settles the penalty (countPenalty()); processPenalty()
+            // writes no payment entry for a discount.
+            $discount = $this->paymentService->processPenalty($contract->id, $discountAmount, $penaltyAmount, null, false, null, $penalty['parent_id'], true);
             $discountAmount = $discount['amount'];
 
             $history[] = [

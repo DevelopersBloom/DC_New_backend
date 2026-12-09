@@ -1117,12 +1117,16 @@ class AdminControllerNew extends Controller
     {
         $discount = Discount::where('id', $id)->firstOrFail();
 
-        $history = json_decode($discount->history, true);
+        // A pending or rejected discount (B11: all wait for approval) changed nothing.
+        $history = json_decode($discount->history ?? '[]', true) ?: [];
         DB::beginTransaction();
         try {
             foreach ($history as $item) {
                 switch ($item['type']) {
                     case 'penalty':
+                        // Discounts made before B11 also wrote a payment entry for it,
+                        // as if the money had been received.
+                        PaymentEntry::where('payment_id', $item['payment_id'])->delete();
                         Payment::where('id', $item['payment_id'])->delete();
                         break;
 

@@ -40,14 +40,13 @@ class DiscountController extends Controller
 
     public function requestDiscount(StoreDiscountRequest $request): JsonResponse
     {
-        $validatedData = $request->validated();
-        $this->discountService->requestDiscount($validatedData);
-//        $message = ($validatedData['amount'] > 5000)
-//            ? 'Discount request sent successfully!'
-//            : 'Discount applied successfully!';
+        $discount = $this->discountService->requestDiscount($request->validated());
+
         return response()->json([
-            'message' => 'Discount applied successfully!',
-        ],201);
+            'message'     => 'Discount request sent for approval.',
+            'discount_id' => $discount->id,
+            'status'      => $discount->status,
+        ], 201);
     }
 
     /**
@@ -60,7 +59,14 @@ class DiscountController extends Controller
             'status' => 'required|in:accept,reject'
         ]);
         $discount = Discount::findOrFail($request->id);
-        $this->discountService->processDiscountResponse($discount,$request->status);
+        if (!$this->discountService->processDiscountResponse($discount, $request->status)) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'DISCOUNT_ALREADY_ANSWERED',
+                'message'    => 'This discount request has already been answered.',
+            ], 422);
+        }
+
         return response()->json([
             'message' => 'Status updated correctly',
         ]);

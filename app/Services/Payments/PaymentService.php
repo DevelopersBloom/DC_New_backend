@@ -311,12 +311,14 @@ class PaymentService
     ): array {
         $balance = (float) (Contract::find($contractId)->provided_amount ?? 0);
 
+        // B11: a discount settles the penalty (the penalty Payment row, see countPenalty())
+        // but brings in no money, so it gets no payment entry: entries are money received.
         if ($amount < $penalty) {
             $discountAmount = $isDiscount ? $amount : 0;
             $paymentId      = $this->createPayment(
                 $contractId, $amount, 'penalty', $payer, $cash, [], $deal_id, $date, false, $parent_id, $discountAmount
             );
-            PaymentEntry::create([
+            if (!$isDiscount) PaymentEntry::create([
                 'payment_id'       => $paymentId,
                 'contract_id'      => $contractId,
                 'deal_id'          => $deal_id,
@@ -340,7 +342,7 @@ class PaymentService
         $paymentId      = $this->createPayment(
             $contractId, $penalty, 'penalty', $payer, $cash, [], $deal_id, $date, true, $parent_id, $discountAmount, $date
         );
-        PaymentEntry::create([
+        if (!$isDiscount) PaymentEntry::create([
             'payment_id'       => $paymentId,
             'contract_id'      => $contractId,
             'deal_id'          => $deal_id,
