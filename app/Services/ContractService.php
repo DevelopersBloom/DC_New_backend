@@ -861,7 +861,6 @@ class   ContractService
                 $servicePayment  = $this->calcAmount($loanAmount, $daysInPeriod, $feeDailyPercent / 100);
             }
             $principalPayment = $monthlyPayment - $interestPayment - $servicePayment;
-            $monthlyFeeAmount = -$this->excelIpmt($feeMonthlyRate, $i, $months, $loanAmount);
             $loanAmount      -= $principalPayment;
 
             $kaskoAmount = 0;
@@ -887,7 +886,7 @@ class   ContractService
                 'original_principal_payment' => round($principalPayment, 10),
                 'interest_payment'           => round($interestPayment, 10),
                 'original_interest_payment'  => round($interestPayment, 10),
-                'service_fee_payment'        => round($monthlyFeeAmount, 10),
+                'service_fee_payment'        => round($servicePayment, 10),
                 'remaining'                  => round($loanAmount, 10),
                 'kasko_amount'               => $kaskoAmount,
                 'pawnshop_id'                => $pawnshop_id,
@@ -982,7 +981,8 @@ class   ContractService
                 'date'        => $row['date'],
                 'payment'     => round($row['amount'], 3),
                 'monthly_fee' => round($row['service_fee_payment'], 3),
-                'total'       => round($row['amount'] + $row['service_fee_payment'], 3),
+                // amount already includes the fee (as in the payment_day path).
+                'total'       => round($row['amount'], 3),
                 'principal'   => round($row['principal_payment'], 3),
                 'interest'    => round($row['interest_payment'], 3),
                 'balance'     => round($row['remaining'], 3),
