@@ -27,8 +27,12 @@ class PaymentEntryRecorder
         $date = null, float $balanceBefore = 0, float $balanceAfter = 0,
         float $amountPaid = 0
     ): void {
-        $oldAmount = $amountPaid > 0 ? $amountPaid : (float) $payment['amount'];
+        // Both callers pass what this payment put on the row. It is 0 when an earlier
+        // payment already covered the row but left it open (B05): the row is closed with
+        // no money, so no entry is written — taking the row amount here entered it twice.
+        $oldAmount = max(0.0, $amountPaid);
         $oldDate   = $payment['date'];
+        $noMoney   = $oldAmount < 0.005 && abs((float) $principal_payment) < 0.005 && abs((float) $interest_payment) < 0.005;
 
         $payment->status = 'completed';
         $payment->save();
@@ -43,7 +47,7 @@ class PaymentEntryRecorder
             'payer_client_id' => $payerClientId,
         ] : null;
 
-        $this->upsertEntry($payment->id, [
+        if (!$noMoney) $this->upsertEntry($payment->id, [
             'contract_id'      => $contract_id,
             'deal_id'          => $deal_id,
             'payer_client_id'  => $payerClientId,
@@ -182,14 +186,17 @@ class PaymentEntryRecorder
         $totalRemaining      = max(0, (float) $payment->amount - $alreadyPaid);
         $balanceAfter        = (float) $contract->provided_amount;
 
+        // B05 (F3-S3): rows hold amounts to 10 decimals, cash and entries to 2, so a row
+        // paid to the dram can fall short by a fraction (113,109.4486 vs 113,109.45) and
+        // stay open. Same 0.01 tolerance as PrepaymentHandler::handle().
         $alreadyPaidInterest  = (float) $payment->entries()->sum('interest_amount');
-        $interestFullyCovered = ($alreadyPaidInterest + $paidInterest) >= (float) $payment->interest_payment;
+        $interestFullyCovered = ($alreadyPaidInterest + $paidInterest) >= (float) $payment->interest_payment - 0.01;
 
         // $totalRemaining is already net of prior payments ($payment->amount - $alreadyPaid),
         // so the cash applied in THIS transaction only has to cover that remainder — not the
         // full original row amount. (Subtracting $alreadyPaid from $originalAmount here would
         // cancel it out on both sides and wrongly keep the row 'initial' after a partial.)
-        if ($originalAmount >= $totalRemaining && $interestFullyCovered) {
+        if ($originalAmount >= $totalRemaining - 0.01 && $interestFullyCovered) {
             // Fill any rounding gap so entry totals match the due amount exactly
             if ($paidPrincipal == 0 && $totalRemaining > $paidInterest) {
                 $gap           = $totalRemaining - $paidInterest;

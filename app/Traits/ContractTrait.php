@@ -370,16 +370,12 @@ trait ContractTrait
                 $periodInterest = $lateRowInterest[$payment->id] ?? (float) $payment->interest_payment;
                 $interestAmount += max(0, $periodInterest - $alreadyPaidInterest);
             } else {
-                // Balance comes from contract->provided_amount (kept live on every principal
-                // reduction) rather than payment->remaining, which is only ever written by
-                // ScheduledPaymentHandler::recalculateInterest() and goes stale the moment a
-                // payment sweeps through without touching every pending row.
-                $daysIntoCurrentPeriod = $fromDate->diffInDays($currentDate);
-                $accruedInterest = $this->calcAmount(
-                    (float) $contract->provided_amount,
-                    $daysIntoCurrentPeriod,
-                    $contract->interest_rate
-                );
+                // Bug B: day by day on the balance actually owed in this period (the same
+                // schedule state the payment flow charges the row with), not today's
+                // provided_amount for every day: principal of an earlier row paid late
+                // inside this period was still owed until the day it was paid.
+                $accruedInterest = app(\App\Services\Payments\ScheduledPaymentHandler::class)
+                    ->accruedInterest($contract, $payment, $currentDate->toDateString());
                 $interestAmount += max(0, $accruedInterest - $alreadyPaidInterest);
                 break;
             }

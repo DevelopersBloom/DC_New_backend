@@ -4,6 +4,8 @@ namespace Tests\Unit;
 
 use App\Models\Client;
 use App\Models\Contract;
+use App\Models\Deal;
+use App\Models\DocumentJournal;
 use App\Models\Payment;
 use App\Models\User;
 use App\Services\ContractService;
@@ -29,6 +31,7 @@ class LatePaymentPenaltyTest extends TestCase
     use DatabaseTransactions;
 
     private Contract $contract;
+    private int $journalId;
     private object $calc;
 
     protected function setUp(): void
@@ -60,6 +63,14 @@ class LatePaymentPenaltyTest extends TestCase
         $build->invoke($service, $this->contract, '2026-09-01', 1, 3);
         Payment::where('contract_id', $this->contract->id)->orderByDesc('id')->first()->update(['last_payment' => 1]);
 
+        // The contract's root journal, as disbursement leaves it: every payment
+        // posting (the penalty one included) hangs off it, so with real posting
+        // rules a missing one fails on documents_journal.journalable_id.
+        $this->journalId = DocumentJournal::create([
+            'date' => '2026-09-01', 'document_type' => DocumentJournal::PROVIDE_CONTRACT_AMOUNT, 'amount_amd' => 120000,
+            'journalable_type' => Contract::class, 'journalable_id' => $this->contract->id, 'contract_id' => $this->contract->id,
+        ])->id;
+
         $this->calc = new class {
             use ContractTrait;
         };
@@ -69,6 +80,17 @@ class LatePaymentPenaltyTest extends TestCase
     {
         DB::statement('SET FOREIGN_KEY_CHECKS = 1');
         parent::tearDown();
+    }
+
+    private function deal(string $filterType, string $date): int
+    {
+        $deal = new Deal();
+        $deal->forceFill([
+            'contract_id' => $this->contract->id, 'client_id' => $this->contract->client_id,
+            'type' => 'in', 'amount' => 0, 'filter_type' => $filterType, 'date' => $date,
+        ])->saveQuietly();
+
+        return $deal->id;
     }
 
     private function rows()
@@ -92,7 +114,7 @@ class LatePaymentPenaltyTest extends TestCase
             Contract::find($this->contract->id), $amount, null, false,
             Payment::where('contract_id', $this->contract->id)->where('type', 'regular')->where('status', 'initial')
                 ->orderBy('date')->orderBy('id')->get(),
-            999999, null, false, (float) $current['interest_amount'], false, $date, 'prepayment'
+            $this->deal('payment', $date), $this->journalId, false, (float) $current['interest_amount'], false, $date, 'prepayment'
         );
 
         $this->assertEqualsWithDelta((float) $current['penalty_amount'], $result['penalty'], 0.01, 'charged penalty differs from the shown one');
@@ -110,7 +132,7 @@ class LatePaymentPenaltyTest extends TestCase
         $quote = $this->calc->calculateFullPaymentQuote(Contract::find($this->contract->id), $date);
 
         $result = app(PaymentService::class)->processFullPayment(
-            Contract::find($this->contract->id), $quote['full_payment_amount'], null, false, 999999, $date
+            Contract::find($this->contract->id), $quote['full_payment_amount'], null, false, $this->deal('full_payment', $date), $date
         );
 
         $this->assertEqualsWithDelta(13500.00, $quote['interest_amount'], 0.01);

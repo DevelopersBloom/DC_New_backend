@@ -99,6 +99,17 @@ class RegularPaymentDealReversalService
             // when the deal's PAY_MOTHER_AMOUNT journal row is cascade-deleted below.
         }
 
+        // B08: last, so the rows end up exactly as they were before the payment,
+        // including the later rows a late payment recalculated. Payments made before
+        // the snapshot existed have none and keep the restorations above.
+        $snapshot = $dealActions->firstWhere('type', DealAction::SCHEDULE_SNAPSHOT);
+        foreach (($snapshot->history['rows'] ?? []) as $row) {
+            $this->restorePaymentFields((int) $row['id'], array_intersect_key(
+                $row,
+                array_flip(DealAction::SCHEDULE_SNAPSHOT_COLUMNS)
+            ));
+        }
+
         if ($contract) {
             $this->recordUpdate(
                 'contracts',

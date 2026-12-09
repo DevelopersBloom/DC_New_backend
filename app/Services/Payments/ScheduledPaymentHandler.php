@@ -203,6 +203,34 @@ class ScheduledPaymentHandler
         return $result;
     }
 
+    /**
+     * Bug B (QA 12-09): interest of the running row from its from_date up to $date (not
+     * included), on the balance actually owed each day — the same schedule state and
+     * periodInterest() the payment flow uses for the whole period, cut at $date. So
+     * principal of an earlier row that was paid late inside this period still accrues
+     * until the day it was paid, as the row's recalculated interest_payment charges it.
+     */
+    public function accruedInterest(Contract $contract, $payment, $date): float
+    {
+        $from = Carbon::parse($payment->from_date)->startOfDay();
+        $to   = Carbon::parse($date)->startOfDay();
+        $days = (int) $from->diffInDays($to, false);
+        if ($days <= 0) {
+            return 0.0;
+        }
+
+        $rowState = $this->scheduleState($contract, [], $to)[$payment->id] ?? null;
+
+        return self::periodInterest(
+            $from,
+            $to,
+            $days,
+            $rowState['opening'] ?? (float) $contract->provided_amount,
+            $rowState['reductions'] ?? [],
+            (float) $contract->interest_rate / 100
+        );
+    }
+
     private static function rowPeriodInterest($payment, ?array $rowState, float $balance, float $rate): float
     {
         return self::periodInterest(

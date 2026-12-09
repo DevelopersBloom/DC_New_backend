@@ -11,6 +11,15 @@ class DealAction extends Model
 {
     use HasFactory,SoftDeletes;
 
+    /** Open schedule rows as they were before a regular payment (B08). */
+    public const SCHEDULE_SNAPSHOT = 'schedule_snapshot';
+
+    /** The schedule-row columns a regular payment changes, saved in that snapshot. */
+    public const SCHEDULE_SNAPSHOT_COLUMNS = [
+        'amount', 'interest_payment', 'original_interest_payment', 'principal_payment',
+        'paid', 'mother', 'status', 'remaining',
+    ];
+
     protected $fillable = [
         'deal_id',
         'actionable_id',

@@ -68,6 +68,10 @@ class PaymentService
         $old_left      = $contract->left;
         $old_collected = $contract->collected;
 
+        if ($deal_id) {
+            $this->recordScheduleSnapshot($contract, $deal_id, $date);
+        }
+
         // ── Late-payment interest recalculation ──────────────────────────────
         // Adjust interest on installments whose period was crossed while the
         // client had not yet paid.  Runs before penalty so penalty sees the
@@ -120,6 +124,10 @@ class PaymentService
                         'journalable_type'  => DocumentJournal::class,
                         'journalable_id'    => $journal_id,
                         'contract_id'       => $contract->id,
+                        // B08: tied to its deal like every other posting of this payment,
+                        // so deleting the deal removes it and editing the deal updates it
+                        // (DealUpdateService::syncAccounting() finds it by deal_id).
+                        'deal_id'           => $deal_id,
                         'payer_client_id'   => $this->payerClientIdForDeal($deal_id),
                     ]);
                     Transaction::create([
@@ -171,7 +179,17 @@ class PaymentService
                 }
             }
             // ── Handle leftover cash ─────────────────────────────────────────
-            if ($amount > 0 && empty($processedPaymentIds)
+            // Q8: money paid after today's installment is already settled (a second
+            // payment the same day) reduces principal now, exactly as the same money
+            // in one payment with the installment does. Without this the date reads
+            // as SOONER (the earliest open row is next month's) and the money would
+            // pay that row early.
+            $extraAfterTodaysInstallment = $amount > 0 && empty($processedPaymentIds)
+                && $date !== null
+                && $contract->payment_type === 'amortized'
+                && $this->installmentSettledOn($contract, $date);
+
+            if ($amount > 0 && empty($processedPaymentIds) && !$extraAfterTodaysInstallment
                 && $timing === PaymentDateClassifier::SOONER
                 && $paymentMechanism === 'prepayment'
                 && $contract->payment_type === 'amortized') {
@@ -200,7 +218,8 @@ class PaymentService
             }
 
             if ($amount > 0) {
-                if ($timing === PaymentDateClassifier::SOONER && $paymentMechanism === 'prepayment') {
+                if ($timing === PaymentDateClassifier::SOONER && $paymentMechanism === 'prepayment'
+                    && !$extraAfterTodaysInstallment) {
                     $extra = $this->prepaymentHandler->applyRemaining(
                         $contract, $amount, $payer, $cash, $deal_id, $date, $processedPaymentIds
                     );
@@ -970,6 +989,47 @@ class PaymentService
             ->orderBy('to_date')
             ->orderBy('id')
             ->get();
+    }
+
+    /** A regular row due on $date (the date the classifier compares) is already paid. */
+    private function installmentSettledOn($contract, string $date): bool
+    {
+        $day = Carbon::parse($date)->toDateString();
+
+        return Payment::where('contract_id', $contract->id)
+            ->where('type', 'regular')
+            ->where('status', 'completed')
+            ->where(fn ($q) => $q->whereDate('to_date', $day)
+                ->orWhere(fn ($q) => $q->whereNull('to_date')->whereDate('date', $day)))
+            ->exists();
+    }
+
+    /**
+     * B08: keep the open rows as they are before this payment changes them, so that
+     * deleting the payment's deal puts the schedule back exactly
+     * (RegularPaymentDealReversalService). A late payment rewrites the interest and
+     * amount of later rows too (LatePaymentInterestRecalculator), which the per-row
+     * 'Regular payment' actions do not record.
+     *
+     * The action points at the deal itself: DealUpdateService::syncRelatedDates()
+     * writes the deal's new date to every action's actionable, which for the deal is
+     * the date it already has.
+     */
+    private function recordScheduleSnapshot($contract, $deal_id, $date): void
+    {
+        $rows = $this->openRegularRows($contract)->map(fn (Payment $p) => ['id' => $p->id]
+            + $p->only(DealAction::SCHEDULE_SNAPSHOT_COLUMNS))->values()->all();
+
+        DealAction::create([
+            'deal_id'         => $deal_id,
+            'actionable_id'   => $deal_id,
+            'actionable_type' => \App\Models\Deal::class,
+            'amount'          => 0,
+            'type'            => DealAction::SCHEDULE_SNAPSHOT,
+            'description'     => 'Schedule before payment',
+            'date'            => $date ?? Carbon::now()->format('Y-m-d'),
+            'history'         => ['rows' => $rows],
+        ]);
     }
 
     // ── Payment preview (read-only breakdown) ───────────────────────────────

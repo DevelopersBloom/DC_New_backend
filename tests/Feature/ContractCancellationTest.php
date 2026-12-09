@@ -95,8 +95,9 @@ class ContractCancellationTest extends TestCase
 
         // The freed item can be attached to a new contract.
         $other = $this->createUndisbursed();
+        $ownItems = $other->items()->count(); // created with its own item
         $other->items()->attach($itemIds);
-        $this->assertSame(count($itemIds), $other->items()->count());
+        $this->assertSame($ownItems + count($itemIds), $other->items()->count());
     }
 
     public function test_reason_is_required(): void
