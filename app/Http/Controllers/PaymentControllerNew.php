@@ -895,11 +895,23 @@ class PaymentControllerNew extends Controller
                 . ' (first on ' . Carbon::parse($laterOperation)->toDateString() . '). Reverse them first.',
         ], 422);
     }
+    /**
+     * Partial principal payment, booked like make-payment (Q4b): the money pays the
+     * penalty due on the posting date first, the rest reduces principal. Everything
+     * (order, deal, schedule, postings) is on the posting date, in one transaction.
+     * `amount` is all the money received, penalty included.
+     */
     public function payPartial(Request $request): JsonResponse
     {
+        $request->validate([
+            'contract_id'  => 'required|exists:contracts,id',
+            'amount'       => 'required|numeric|min:0.01',
+            'posting_date' => 'nullable|date_format:Y-m-d',
+        ]);
+
         $date = $request->posting_date ?? now()->toDateString();
 
-        // Before countPenalty() and anything that is created below.
+        // Before anything that is created below.
         if ($error = $this->ensureContractOpenForPayment(Contract::findOrFail($request->contract_id))) {
             return $error;
         }
@@ -912,103 +924,217 @@ class PaymentControllerNew extends Controller
             return $error;
         }
 
-        // As of the posting date (Q14): a backdated payment is not refused for a
-        // penalty that only arose after it.
-        $has_penalty_amount = $this->countPenalty($request->contract_id, $date);
-        if ($has_penalty_amount['penalty_amount'] > 0) {
-            return response()->json([
-                'message' => 'You have an unpaid penalty amount! ',
-            ], 404);
-        }
+        DB::beginTransaction();
 
-        $contract_id = $request->contract_id;
-        $contract = Contract::findOrFail($contract_id);
+        try {
+            // Row lock, then check again (see makePayment()).
+            $contract = Contract::whereKey($request->contract_id)->lockForUpdate()->firstOrFail();
+            if ($error = $this->ensureContractOpenForPayment($contract)
+                ?? $this->laterOperationsError($contract, $date)) {
+                DB::rollBack();
+                return $error;
+            }
 
-        $partialAmount = $request->amount;
-        $is_recount = $request->is_recount;
+            $cash       = filter_var($request->cash, FILTER_VALIDATE_BOOLEAN);
+            $payer      = $request->payer;
+            $is_recount = $request->is_recount;
+            $amount     = (float) $request->amount;
+            if ($cash) {
+                $amount = round($amount, 2);
+            }
 
-        if ($contract->provided_amount <= 0) {
-            return response()->json([
-                'message' => 'You have already paid the principal amount.'
-            ], 400);
-        }
+            // As of the posting date (Q14): only a penalty that existed on that date.
+            $penaltyDue       = (float) $this->countPenalty($contract->id, $date)['penalty_amount'];
+            $principalPart    = round(max(0, $amount - $penaltyDue), 2);
+            $providedAmount   = (float) $contract->provided_amount;
 
-        if ($partialAmount > $contract->provided_amount) {
-            return response()->json([
-                'message' => 'The amount entered is greater than the remaining principal amount.',
-                'max_allowed' => $contract->provided_amount
-            ], 400);
-        }
+            if ($principalPart > 0 && $providedAmount <= 0) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'You have already paid the principal amount.'
+                ], 400);
+            }
 
+            if ($principalPart > $providedAmount) {
+                DB::rollBack();
+                return response()->json([
+                    'message'     => 'The amount entered is greater than the remaining principal amount plus the penalty.',
+                    'max_allowed' => round($providedAmount + $penaltyDue, 2),
+                    'penalty'     => round($penaltyDue, 2),
+                ], 400);
+            }
 
-        $payer = $request->payer;
-        $cash = $request->cash;
+            // ===== Order / History / Deal =====
+            $history_type = HistoryType::where('name', 'partial_payment')->first();
+            $client_name  = $contract->client->name.' '.$contract->client->surname.' '.$contract->client->middle_name;
+            $new_order    = $this->createNumberedOrder([
+                'contract_id' => $contract->id,
+                'type'        => 'in',
+                'title'       => 'Օրդեր',
+                'pawnshop_id' => auth()->user()->pawnshop_id,
+                'order'       => $this->getOrder($cash, 'in'),
+                'amount'      => $amount,
+                'rep_id'      => '2211',
+                'date'        => $date,
+                'client_name' => $client_name,
+                'purpose'     => Contract::PARTIAL_PAYMENT,
+                'cash'        => $cash,
+                'filter'      => Order::PARTIAL_FILTER,
+                'user_id'     => auth()->id(),
+            ]);
+            $history = History::create([
+                'amount'      => $amount,
+                'user_id'     => auth()->user()->id,
+                'type_id'     => $history_type->id,
+                'order_id'    => $new_order->id,
+                'contract_id' => $contract->id,
+                'date'        => $date,
+            ]);
+            $deal = $this->createDeal(
+                $amount, null, null, null, null,
+                'in',
+                $contract->id,
+                $contract->client->id,
+                $new_order->id,
+                $cash,
+                null,
+                Contract::PARTIAL_PAYMENT,
+                'partial_payment',
+                $history->id,
+                null,
+                null,
+                null,
+                $date,
+                $this->resolvePayerClientId($payer)
+            );
+            if ($is_recount) {
+                $deal->is_recount = $is_recount;
+            }
 
-        if ($cash) {
-            $partialAmount = round($partialAmount, 2);
-        }
+            $journal = DocumentJournal::where('journalable_type', Contract::class)
+                ->where('journalable_id', $contract->id)
+                ->firstOrFail();
 
-        $history_type = HistoryType::where('name','partial_payment')->first();
-        $client_name = $contract->client->name.' '.$contract->client->surname.' '.$contract->client->middle_name;
-        $order_id = $this->getOrder($cash,'in');
-        $res = [
-            'contract_id' => $contract->id,
-            'type' => 'in',
-            'title' => 'Օրդեր',
-            'pawnshop_id' => auth()->user()->pawnshop_id,
-            'order' => $order_id,
-            'amount' => $partialAmount,
-            'rep_id' => '2211',
-            'date' => $date,
-            'client_name' => $client_name,
-            'purpose' => Contract::PARTIAL_PAYMENT,
-            'cash' => $cash,
-            'filter' => Order::PARTIAL_FILTER,
-            'user_id' => auth()->id(),
-        ];
-        $new_order = $this->createNumberedOrder($res);
-        $history = History::create([
-            'amount' => $partialAmount,
-            'user_id' => auth()->user()->id,
-            'type_id' => $history_type->id,
-            'order_id' => $new_order->id,
-            'contract_id' => $contract->id,
-            'date' => $date,
-        ]);
-        $deal = $this->createDeal($partialAmount, null,null, null,null,'in', $contract->id,$contract->client->id, $new_order->id, $cash,null, Contract::PARTIAL_PAYMENT,'partial_payment',$history->id, null, null, null, null, $this->resolvePayerClientId($payer));
+            $old = $this->calcPaidAmount($contract);
 
-        if ($is_recount) {
-            $deal->is_recount = $is_recount;
+            // ===== Penalty first (Q4b) =====
+            $penaltyResult = $this->paymentService->payPenaltyFirst(
+                $contract, $amount, $payer, $cash, $deal->id, $journal->id, $date
+            );
+            $principalPart = round((float) $penaltyResult['amount'], 2);
+
+            $history->penalty    = $penaltyResult['penalty'];
+            $history->delay_days = $penaltyResult['delay_days'];
+            $deal->penalty       = $penaltyResult['penalty'];
+            $deal->delay_days    = $penaltyResult['delay_days'];
+
+            // ===== Principal =====
+            if ($principalPart > 0) {
+                $deal->payment_id = $this->paymentService->payPartial(
+                    $contract, $principalPart, $payer, $cash, $deal->id, $date, $is_recount
+                );
+
+                $class    = $contract->client->classification->name;
+                $clientId = $contract->client_id;
+                $docNum   = Transaction::getNextDocumentNumber();
+
+                $rule = $this->getPostingRule($this->resolveEvent('pay_mother_amount', $class, $cash, 'principal'));
+                $this->postEntry(
+                    $date,
+                    $docNum,
+                    DocumentJournal::PAY_MOTHER_AMOUNT,
+                    $principalPart,
+                    'mother_amount_payment',
+                    $rule->debit_account_id,
+                    $rule->credit_account_id,
+                    $deal->id,
+                    $journal->id,
+                    $clientId,
+                    $contract->id,
+                    $rule,
+                    $contract
+                );
+
+                // Write-off reversal: Dr null / Cr 86000 (principal recovery), as in makePayment().
+                if ($class === 'loss') {
+                    $recovery = PostingRule::where('business_event_filter', 'recovery_principal')->first();
+                    $this->postEntry(
+                        $date,
+                        $docNum,
+                        DocumentJournal::RECOVERY_PRINCIPAL,
+                        $principalPart,
+                        'principal_recovery',
+                        $recovery->debit_account_id,
+                        $recovery->credit_account_id,
+                        $deal->id,
+                        $journal->id,
+                        $clientId,
+                        $contract->id,
+                        $recovery,
+                        $contract
+                    );
+                }
+            }
+            $deal->principal_amount = $principalPart;
+
+            $history->save();
             $deal->save();
+
+            $this->updateContractStatus($contract, $date);
+            $this->activityService->log(
+                'partial_payment',
+                "Partial payment: {$amount} AMD for contract #{$contract->id} and deal #{$deal->id}",
+                Contract::class,
+                $contract->id
+            );
+            Modification::create([
+                'subject_type'      => Contract::class,
+                'subject_id'        => $contract->id,
+                'modification_type' => 'Modificator',
+                'field_code'        => 'AmountsPaid',
+                'element_code'      => 'Amount',
+                'old_value'         => (string) $old,
+                'new_value'         => (string) ($old + $amount),
+                'effective_date'    => $date,
+            ]);
+
+            DB::commit();
+
+            // Backdated: the nightly accruals after $date were made on the old
+            // balance, so recalculate them (same as makePayment()).
+            if ($date < now()->toDateString()) {
+                $lastCalculatedDate = DocumentJournal::where('journalable_id', $journal->id)
+                    ->where('journalable_type', DocumentJournal::class)
+                    ->whereIn('document_type', [
+                        DocumentJournal::EFFECTIVE_RATE_AMOUNT,
+                        DocumentJournal::INTEREST_RATE_AMOUNT,
+                        DocumentJournal::RESERVE_GENERAL_AMOUNT,
+                        DocumentJournal::RESERVE_SPECIAL_AMOUNT,
+                        DocumentJournal::PENALTY_RATE_AMOUNT,
+                    ])
+                    ->max('date');
+
+                if ($lastCalculatedDate && $lastCalculatedDate >= $date) {
+                    $from = Carbon::parse($date)->addDay()->toDateString();
+                    $to   = max($lastCalculatedDate, now()->toDateString());
+                    RecalculateContractRangeJob::dispatch($contract->id, $from, $to);
+                }
+            }
+
+            return response()->json([
+                'success'   => 'success',
+                'message'   => 'Partial payment processed successfully!',
+                'penalty'   => (float) $penaltyResult['penalty'],
+                'principal' => $principalPart,
+            ]);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment failed: '.$e->getMessage()
+            ], 500);
         }
-        $oldPaymentAmount = $this->calcPaidAmount($contract);
-        $payment_id = $this->paymentService->payPartial($contract, $partialAmount, $payer, $cash,$deal->id,null,$is_recount);
-
-        $deal->payment_id = $payment_id;
-        $deal->save();
-
-        $this->updateContractStatus($contract, $date);
-        $this->activityService->log(
-            'partial_payment',
-            "Partial payment: {$partialAmount} AMD for contract #{$contract->id} and deal #{$deal->id}",
-            Contract::class,
-            $contract->id
-        );
-        $newPaymentAmount = $oldPaymentAmount + $partialAmount;
-        Modification::create([
-            'subject_type' => Contract::class,
-            'subject_id' => $contract->id,
-            'modification_type' => 'Modificator',
-            'field_code' => 'AmountsPaid',
-            'element_code' => 'Amount',
-            'old_value' => (string)$oldPaymentAmount,
-            'new_value' => (string)($newPaymentAmount),
-            'effective_date' => $date,
-        ]);
-        return response()->json([
-            'success' => 'success',
-            'message' => 'Partial payment processed successfully!'
-        ]);
     }
     public function executeItem(ExecuteItemRequest $request)
     {

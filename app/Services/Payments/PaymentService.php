@@ -85,71 +85,11 @@ class PaymentService
         }
 
         // ── Penalty first ────────────────────────────────────────────────────
-        $result_penalty = $this->countPenalty($contract->id, $date);
-        $penalty        = $result_penalty['penalty_amount'];
-        $delay_days     = $result_penalty['delay_days'];
-        $parent_id      = $result_penalty['parent_id'];
-        $payed_penalty  = 0;
+        $penaltyResult = $this->payPenaltyFirst($contract, $amount, $payer, $cash, $deal_id, $journal_id, $date);
+        $payed_penalty = $penaltyResult['penalty'];
+        $amount        = $penaltyResult['amount'];
+        $delay_days    = $penaltyResult['delay_days'];
         $partial_amount = 0;
-        if ($penalty > 0) {
-            $penaltyResult = $this->processPenalty(
-                $contract->id, $amount, $penalty, $payer, $cash, $deal_id, $parent_id, false, $date
-            );
-            $payed_penalty = $penaltyResult['penalty'];
-            $amount        = $penaltyResult['amount'];
-
-            if ($payed_penalty > 0) {
-                $classification = $contract->client->classification->name ?? '';
-                if ($classification === 'loss') {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_loss')->first();
-                } elseif ($cash) {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_cash')->first();
-                } else {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount')->first();
-                }
-                if ($rulePenalty) {
-                    $userId       = auth()->id();
-                    $nextDocNum   = Transaction::getNextDocumentNumber();
-                    $journalDocPenalty = DocumentJournal::create([
-                        'date'              => $date,
-                        'document_number'   => $nextDocNum,
-                        'document_type'     => DocumentJournal::PAY_PENALTY_AMOUNT,
-                        'amount_amd'        => $payed_penalty,
-                        'debit_partner_id'  => $rulePenalty->resolveDebitPartnerId($contract),
-                        'credit_partner_id' => $rulePenalty->resolveCreditPartnerId($contract),
-                        'comment'           => 'Daily penalty accrual for contract #' . $contract->id,
-                        'debit_account_id'  => $rulePenalty->debit_account_id,
-                        'credit_account_id' => $rulePenalty->credit_account_id,
-                        'user_id'           => $userId,
-                        'journalable_type'  => DocumentJournal::class,
-                        'journalable_id'    => $journal_id,
-                        'contract_id'       => $contract->id,
-                        // B08: tied to its deal like every other posting of this payment,
-                        // so deleting the deal removes it and editing the deal updates it
-                        // (DealUpdateService::syncAccounting() finds it by deal_id).
-                        'deal_id'           => $deal_id,
-                        'payer_client_id'   => $this->payerClientIdForDeal($deal_id),
-                    ]);
-                    Transaction::create([
-                        'date'                 => $date,
-                        'document_number'      => $nextDocNum,
-                        'document_type'        => DocumentJournal::PAY_PENALTY_AMOUNT,
-                        'debit_account_id'     => $rulePenalty->debit_account_id,
-                        'credit_account_id'    => $rulePenalty->credit_account_id,
-                        'debit_partner_id'     => $rulePenalty->resolveDebitPartnerId($contract),
-                        'credit_partner_id'    => $rulePenalty->resolveCreditPartnerId($contract),
-                        'amount_amd'           => $payed_penalty,
-                        'comment'              => 'Daily penalty accrual for contract #' . $contract->id,
-                        'user_id'              => $userId,
-                        'is_system'            => true,
-                        'transactionable_type' => DocumentJournal::class,
-                        'transactionable_id'   => $journalDocPenalty->id,
-                        'contract_id'          => $contract->id,
-                    ]);
-                }
-            }
-        }
-
         // ── Process each payment row ─────────────────────────────────────────
         if ($amount > 0) {
             $selectedTotalDue = $payments->sum(function ($p) {
@@ -304,6 +244,84 @@ class PaymentService
     }
 
     // ── Penalty payment ──────────────────────────────────────────────────────
+
+    /**
+     * Q4b: money received pays the penalty due on $date first. Records the penalty
+     * payment and its posting, and returns what is left for the rest of the payment.
+     * Used by make-payment (processPayments) and make-partial-payment.
+     *
+     * @return array{penalty: float, amount: float, delay_days: int}
+     */
+    public function payPenaltyFirst(
+        $contract, $amount, $payer, $cash, $deal_id, $journal_id, $date
+    ): array {
+        $result_penalty = $this->countPenalty($contract->id, $date);
+        $penalty        = $result_penalty['penalty_amount'];
+        $delay_days     = $result_penalty['delay_days'];
+        $parent_id      = $result_penalty['parent_id'] ?? null;
+        $payed_penalty  = 0;
+
+        if ($penalty > 0 && $amount > 0) {
+            $penaltyResult = $this->processPenalty(
+                $contract->id, $amount, $penalty, $payer, $cash, $deal_id, $parent_id, false, $date
+            );
+            $payed_penalty = $penaltyResult['penalty'];
+            $amount        = $penaltyResult['amount'];
+
+            if ($payed_penalty > 0) {
+                $classification = $contract->client->classification->name ?? '';
+                if ($classification === 'loss') {
+                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_loss')->first();
+                } elseif ($cash) {
+                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_cash')->first();
+                } else {
+                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount')->first();
+                }
+                if ($rulePenalty) {
+                    $userId       = auth()->id();
+                    $nextDocNum   = Transaction::getNextDocumentNumber();
+                    $journalDocPenalty = DocumentJournal::create([
+                        'date'              => $date,
+                        'document_number'   => $nextDocNum,
+                        'document_type'     => DocumentJournal::PAY_PENALTY_AMOUNT,
+                        'amount_amd'        => $payed_penalty,
+                        'debit_partner_id'  => $rulePenalty->resolveDebitPartnerId($contract),
+                        'credit_partner_id' => $rulePenalty->resolveCreditPartnerId($contract),
+                        'comment'           => 'Daily penalty accrual for contract #' . $contract->id,
+                        'debit_account_id'  => $rulePenalty->debit_account_id,
+                        'credit_account_id' => $rulePenalty->credit_account_id,
+                        'user_id'           => $userId,
+                        'journalable_type'  => DocumentJournal::class,
+                        'journalable_id'    => $journal_id,
+                        'contract_id'       => $contract->id,
+                        // B08: tied to its deal like every other posting of this payment,
+                        // so deleting the deal removes it and editing the deal updates it
+                        // (DealUpdateService::syncAccounting() finds it by deal_id).
+                        'deal_id'           => $deal_id,
+                        'payer_client_id'   => $this->payerClientIdForDeal($deal_id),
+                    ]);
+                    Transaction::create([
+                        'date'                 => $date,
+                        'document_number'      => $nextDocNum,
+                        'document_type'        => DocumentJournal::PAY_PENALTY_AMOUNT,
+                        'debit_account_id'     => $rulePenalty->debit_account_id,
+                        'credit_account_id'    => $rulePenalty->credit_account_id,
+                        'debit_partner_id'     => $rulePenalty->resolveDebitPartnerId($contract),
+                        'credit_partner_id'    => $rulePenalty->resolveCreditPartnerId($contract),
+                        'amount_amd'           => $payed_penalty,
+                        'comment'              => 'Daily penalty accrual for contract #' . $contract->id,
+                        'user_id'              => $userId,
+                        'is_system'            => true,
+                        'transactionable_type' => DocumentJournal::class,
+                        'transactionable_id'   => $journalDocPenalty->id,
+                        'contract_id'          => $contract->id,
+                    ]);
+                }
+            }
+        }
+
+        return ['penalty' => $payed_penalty, 'amount' => $amount, 'delay_days' => $delay_days];
+    }
 
     public function processPenalty(
         $contractId, $amount, $penalty, $payer, $cash,
