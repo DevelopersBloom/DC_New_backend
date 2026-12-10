@@ -42,7 +42,8 @@ class MakePaymentIdempotencyTest extends TestCase
         $before = $this->state($contract);
         $second = $this->postJson('/api/contracts/make-payment', $body, $headers)->assertOk();
 
-        $this->assertSame($first->json(), $second->json());
+        // Same content; the stored JSON column may return the keys in another order.
+        $this->assertEquals($first->json(), $second->json());
         $this->assertEquals($before, $this->state($contract), 'booked a second time');
         $this->assertSame(1, Deal::where('contract_id', $contract->id)->where('filter_type', 'payment')->count());
     }

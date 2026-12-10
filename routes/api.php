@@ -136,7 +136,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
 
         //Discount
         Route::get('/get-discounts', [AdminControllerNew::class, 'getDiscounts'])->middleware('can:view_discounts');
-        Route::post('answer-discount',[DiscountController::class,'answerDiscount'])->middleware('can:respond_discounts');
+        Route::post('answer-discount',[DiscountController::class,'answerDiscount'])->middleware('can:respond_discount');
         Route::delete('delete-discount/{id}',[AdminControllerNew::class,'deleteDiscount'])->middleware('can:delete_discount');
 
         //Prepayment

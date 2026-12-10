@@ -899,7 +899,9 @@ class PaymentControllerNew extends Controller
             return $error;
         }
 
-        $has_penalty_amount = $this->countPenalty($request->contract_id);
+        // As of the posting date (Q14): a backdated payment is not refused for a
+        // penalty that only arose after it.
+        $has_penalty_amount = $this->countPenalty($request->contract_id, $date);
         if ($has_penalty_amount['penalty_amount'] > 0) {
             return response()->json([
                 'message' => 'You have an unpaid penalty amount! ',
