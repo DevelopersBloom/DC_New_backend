@@ -422,7 +422,12 @@ class ScheduleRegenerator
         $pgi = Payment::maxPgiId($contract->id);
         $createdIds = [];
 
-        foreach ($plan['new_rows'] as $row) {
+        // A4: the yearly kasko moves with the anniversary row it was on.
+        $kaskoRows = (float) $contract->kasko_amount
+            ? KaskoSchedule::anniversaryRows(array_column($plan['new_rows'], 'calendar_due_date'), (string) $contract->date)
+            : [];
+
+        foreach ($plan['new_rows'] as $rowKey => $row) {
             $payment = Payment::create([
                 'contract_id'                => $contract->id,
                 'PGI_ID'                     => ++$pgi,
@@ -441,7 +446,7 @@ class ScheduleRegenerator
                 'remaining'                  => $row['balance_after'],
                 'is_broken_period'           => false,
                 'last_payment'               => $row['is_last'],
-                'kasko_amount'               => 0,
+                'kasko_amount'               => in_array($rowKey, $kaskoRows, true) ? (float) $contract->kasko_amount : 0,
                 'pawnshop_id'                => $current->pawnshop_id,
             ]);
             $createdIds[] = $payment->id;

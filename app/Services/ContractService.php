@@ -72,97 +72,7 @@ class   ContractService
         ];
 //        return $query->paginate(10);
     }
-//    public function storeContractItem(int $contract_id, array $data)
-//    {
-//        $query = Item::query();
-//        if (!empty($data['serialNumber'])) {
-//            $query->orWhere('sn', $data['serialNumber']);
-//        }
-//        if (!empty($data['imei'])) {
-//            $query->orWhere('imei', $data['imei']);
-//        }
-//
-//        $item = $query->first();
-//        $category = Category::findOrFail($data['category_id']);
-//
-//        if ($category->name == 'electronics' && (!empty($data['serialNumber']) || !empty($data['imei'])) && $item) {
-//            $item->update($data);
-//            $item->sn = $data['serialNumber'];
-//            $item->save();
-//        } else {
-//            $item = new Item();
-//
-//            $item->category_id = $category->id;
-//            switch ($category->name) {
-//                case 'electronics':
-//                    $subcategory = Subcategory::firstOrCreate(
-//                        [
-//                            'name'        => $data['subcategory'],
-//                            'category_id' => $data['category_id'],
-//                        ]
-//                    );
-//
-//                    if (!empty($data['model'])) {
-//                        $subcategoryItem = SubcategoryItem::firstOrCreate([
-//                            'subcategory_id' => $subcategory->id,
-//                            'model' => $data['model'],
-//                        ]);
-//                        $item->model = $subcategoryItem->model;
-//                    }
-//                    $item->subcategory = $subcategory->name;
-//                    $item->sn = $data['serialNumber'] ?? null;
-//                    $item->imei = $data['imei'] ?? null;
-//                    break;
-//
-//                case 'gold':
-//                    $subcategory = Subcategory::firstOrCreate(
-//                        [
-//                            'name' => $data['subcategory'],
-//                            'category_id' => $data['category_id']
-//                        ]
-//                    );
-//                    $item->subcategory = $subcategory->name;
-//                    $item->weight = $data['weight'] ?? null;
-//                    $item->clear_weight = $data['clear_weight'] ?? null;
-//                    $item->hallmark = $data['hallmark'] ?? null;
-//                    break;
-//
-//                case 'car':
-//                case 'car-purchase':
-//                    $subcategory = Subcategory::firstOrCreate(
-//                        [
-//                            'name'        => $data['model'],
-//                            'category_id' => $data['category_id'],
-//                        ]
-//                    );
-//                    if (!empty($data['car_make'])) {
-//                        $subcategoryItem = SubcategoryItem::firstOrCreate([
-//                            'subcategory_id' => $subcategory->id,
-//                            'model' => $data['car_make'],
-//                        ]);
-//                        $item->car_make = $subcategoryItem->model;
-//                    }
-//                    $item->model = $subcategory->name ?? null;
-//                    $item->manufacture = $data['manufacture'] ?? null;
-//                    $item->power = $data['power'] ?? null;
-//                    $item->license_plate = $data['license_plate'] ?? null;
-//                    $item->color = $data['color'] ?? null;
-//                    $item->registration = $data['registration_certificate'] ?? null;
-//                    $item->identification = $data['identification_number'] ?? null;
-//                    $item->ownership = $data['ownership_certificate'] ?? null;
-//                    $item->issued_by = $data['issued_by'] ?? null;
-//                    $item->date_of_issuance = $data['date_of_issuance'] ?? null;
-//                    break;
-//            }
-//            $item->description = $data['description'] ?? null;
-//            $item->provided_amount = $data['rated'] ?? null;
-//            $item->save();
-//        }
-//
-//        $contract = Contract::findOrFail($contract_id);
-//        $contract->items()->syncWithoutDetaching([$item->id]);
-//        return $item;
-//    }
+
     public function storeContractItem(int $contract_id, array $data)
     {
         $category = Category::findOrFail($data['category_id']);
@@ -527,8 +437,9 @@ class   ContractService
         $pawnshop_id = $import_pawnshop_id ?? auth()->user()->pawnshop_id;
         $toDate      = Carbon::parse($contract->deadline)->setTimezone('Asia/Yerevan');
         $currentDate = $fromDate;
-        $pgi_id      = $startPgiId;
-        $rows        = [];
+        $pgi_id        = $startPgiId;
+        $rows          = [];
+        $calendarDates = [];
 
         while ($currentDate->lt($toDate)) {
             $nextPaymentDate = (clone $currentDate)->addMonths();
@@ -541,10 +452,7 @@ class   ContractService
                 $diffDays++;
             }
 
-            $kaskoAmount = 0;
-            if ($contract->kasko_amount && $paymentDate->month == $currentDate->month && !$isLastPayment) {
-                $kaskoAmount = $contract->kasko_amount;
-            }
+            $calendarDates[] = $rawPaymentDate->format('Y-m-d');
 
             $amount = $this->calcAmount($contract->provided_amount, $diffDays, $contract->interest_rate / 100);
 
@@ -558,7 +466,7 @@ class   ContractService
                 'original_amount' => $amount,
                 'mother'       => $isLastPayment ? $contract->provided_amount : 0,
                 'last_payment' => $isLastPayment ? true : null,
-                'kasko_amount' => $kaskoAmount,
+                'kasko_amount' => 0,
                 'pawnshop_id'  => $pawnshop_id,
                 'PGI_ID'       => $pgi_id,
             ];
@@ -567,7 +475,7 @@ class   ContractService
             $currentDate = $nextPaymentDate;
         }
 
-        return $rows;
+        return $this->stampKasko($contract, $rows, $calendarDates);
     }
 
     public function createClassicPayment(Contract $contract, $import_date = null, $import_pawnshop_id = null, int $startPgiId = 1)
@@ -578,6 +486,8 @@ class   ContractService
         $toDate = Carbon::parse($contract->deadline)->setTimezone('Asia/Yerevan');
         $currentDate = $fromDate;
         $pgi_id = $startPgiId;
+        $payments      = [];
+        $calendarDates = [];
         while ($currentDate->lt($toDate))
          {
             $payment = [
@@ -601,14 +511,6 @@ class   ContractService
                 $payment['last_payment'] = true;
             }
 
-             $kaskoAmount = 0;
-             $isLastPayment = $paymentDate->eq($toDate);
-
-             if ($contract->kasko_amount &&
-                 $paymentDate->month == $currentDate->month &&
-                 !$isLastPayment) {
-                    $kaskoAmount = $contract->kasko_amount;
-             }
              $amount = $this->calcAmount($contract->provided_amount, $diffDays, $contract->interest_rate/100);
             $payment['date'] = $paymentDate->format('Y-m-d');
             $payment['to_date'] = $paymentDate->format('Y-m-d');
@@ -616,9 +518,11 @@ class   ContractService
             $payment['amount'] = $amount;
             $payment['pawnshop_id'] = $pawnshop_id;
             $payment['PGI_ID'] = $pgi_id;
-            $payment['kasko_amount'] = $kaskoAmount;
+            $payment['kasko_amount'] = 0;
 
-            Payment::create($payment);
+            // Created after the loop, once the kasko rows are known.
+            $payments[]      = $payment;
+            $calendarDates[] = $rawPaymentDate->format('Y-m-d');
             $pgi_id++;
             // Move to the next payment date
 //            $nextPaymentDate = (clone $currentDate)->addMonthNoOverflow();
@@ -629,6 +533,11 @@ class   ContractService
             ];
             $currentDate = $nextPaymentDate;
         }
+
+        foreach ($this->stampKasko($contract, $payments, $calendarDates) as $payment) {
+            Payment::create($payment);
+        }
+
         $contract->payment_schedule = $schedule;
         $contract->save();
     }
@@ -835,7 +744,8 @@ class   ContractService
         $pawnshop_id = $import_pawnshop_id ?? auth()->user()->pawnshop_id;
         $pgi_id      = $startPgiId;
 
-        $rows = [];
+        $rows          = [];
+        $calendarDates = [];
 
         for ($i = 1; $i <= $months; $i++) {
             $isLastMonth = ($i === $months);
@@ -863,10 +773,7 @@ class   ContractService
             $principalPayment = $monthlyPayment - $interestPayment - $servicePayment;
             $loanAmount      -= $principalPayment;
 
-            $kaskoAmount = 0;
-            if ($contract->kasko_amount && $paymentDate->month == $currentDate->month && !$isLastMonth) {
-                $kaskoAmount = (float) $contract->kasko_amount;
-            }
+            $calendarDates[$i - 1] = $rawPaymentDate->format('Y-m-d');
 
             if ($isLastMonth) {
                 $monthlyPayment   += $loanAmount;
@@ -888,13 +795,32 @@ class   ContractService
                 'original_interest_payment'  => round($interestPayment, 10),
                 'service_fee_payment'        => round($servicePayment, 10),
                 'remaining'                  => round($loanAmount, 10),
-                'kasko_amount'               => $kaskoAmount,
+                'kasko_amount'               => 0,
                 'pawnshop_id'                => $pawnshop_id,
                 'PGI_ID'                     => $pgi_id,
             ];
 
             $pgi_id++;
         }
+
+        return $this->stampKasko($contract, $rows, $calendarDates);
+    }
+
+    /**
+     * Sets kasko_amount (one year of kasko) on the anniversary rows, see KaskoSchedule.
+     *
+     * @param array $calendarDates same keys as $rows: each row's calendar due date
+     */
+    private function stampKasko(Contract $contract, array $rows, array $calendarDates): array
+    {
+        if (!(float) $contract->kasko_amount) {
+            return $rows;
+        }
+
+        foreach (\App\Services\Schedule\KaskoSchedule::anniversaryRows($calendarDates, (string) $contract->date) as $key) {
+            $rows[$key]['kasko_amount'] = (float) $contract->kasko_amount;
+        }
+
         return $rows;
     }
 
@@ -925,6 +851,8 @@ class   ContractService
             );
             $pgi_id  = $startPgiId;
             $schedule = [];
+            $rows     = $this->stampKasko($contract, array_map(fn ($r) => $r + ['kasko_amount' => 0], $rows),
+                array_column($rows, 'calendar_due_date'));
 
             foreach ($rows as $row) {
                 Payment::create([
@@ -944,7 +872,7 @@ class   ContractService
                     'remaining'                  => $row['balance_after'],
                     'is_broken_period'           => $row['is_broken_period'],
                     'last_payment'               => $row['is_last'],
-                    'kasko_amount'               => 0,
+                    'kasko_amount'               => $row['kasko_amount'],
                     'pawnshop_id'                => $pawnshop_id,
                     'PGI_ID'                     => $pgi_id,
                 ]);
@@ -1178,6 +1106,12 @@ class   ContractService
         );
 
         $pgiId = $firstPgiId;
+        $kaskoRows = (float) $contract->kasko_amount
+            ? \App\Services\Schedule\KaskoSchedule::anniversaryRows(array_column($rows, 'calendar_due_date'), (string) $contract->date)
+            : [];
+        foreach ($rows as $key => $row) {
+            $rows[$key]['kasko_amount'] = in_array($key, $kaskoRows, true) ? (float) $contract->kasko_amount : 0;
+        }
 
         return array_map(function (array $row) use ($contract, &$pgiId) {
             return [
@@ -1196,169 +1130,11 @@ class   ContractService
                 'service_fee_payment'        => $row['service_fee'],
                 'remaining'                  => $row['balance_after'],
                 'last_payment'               => $row['is_last'],
-                'kasko_amount'               => 0,
+                'kasko_amount'               => $row['kasko_amount'],
                 'pawnshop_id'                => $contract->pawnshop_id,
                 'PGI_ID'                     => $pgiId++,
             ];
         }, $rows);
     }
-
-//    public function rebuildScheduleFromDate1(Contract $contract, string $startDate, ?int $dealId = null, float $overpaidInterest = 0.0): int
-//    {
-//        $start    = \Illuminate\Support\Carbon::parse($startDate, 'Asia/Yerevan')->startOfDay();
-//        $deadline = \Illuminate\Support\Carbon::parse($contract->deadline, 'Asia/Yerevan')->startOfDay();
-//
-//        if ($start->gt($deadline)) {
-//            throw new \InvalidArgumentException('Re-provide date cannot be after contract deadline.');
-//        }
-//
-//        // Get existing initial payments ordered by date (do NOT delete them)
-//        $existingPayments = Payment::where('contract_id', $contract->id)
-//            ->where('type', 'regular')
-//            ->where('status', 'initial')
-//            ->orderBy('date', 'asc')
-//            ->orderBy('id', 'asc')
-//            ->get();
-//
-//        $count = $existingPayments->count();
-//
-//        if ($contract->payment_type === 'amortized') {
-//            // months is calculated inside buildAnnuitySchedule from startDate → deadline
-//            $newRows = $this->buildAnnuitySchedule($contract, $startDate, $contract->pawnshop_id, null, 1);
-//        } else {
-//            // Classic — build schedule data (use existing helper if available)
-//            $newRows = $this->buildClassicSchedule($contract, $startDate, $contract->pawnshop_id);
-//        }
-//
-//        $schedule        = [];
-//        $paymentChanges  = [];
-//        $newPayments     = [];
-//
-//        $remainingOverpaid = max(0.0, $overpaidInterest);
-//        dd($remainingOverpaid);
-//
-//        foreach ($newRows as $index => $row) {
-//            $applyToInterest = 0.0;
-//            if ($remainingOverpaid > 0) {
-//                $applyToInterest      = min($remainingOverpaid, (float) $row['interest_payment']);
-//                $remainingOverpaid   -= $applyToInterest;
-//                $row['interest_payment'] -= $applyToInterest;
-//                $row['amount']           -= $applyToInterest;
-//            }
-//
-//            if (!isset($existingPayments[$index])) {
-//               $newPayment = Payment::create([
-//                   'contract_id'                => $row['contract_id'],
-//                   'date'                       => $row['date'],
-//                   'to_date'                    => $row['to_date'],
-//                   'from_date'                  => $row['from_date'],
-//                   'days'                       => $row['days'],
-//                   'amount'                     => $row['amount'],
-//                   'original_amount'            => $row['original_amount'],
-//                   'principal_payment'          => $row['principal_payment'],
-//                   'original_principal_payment' => $row['original_principal_payment'],
-//                   'interest_payment'           => $row['interest_payment'],
-//                   'original_interest_payment'  => $row['original_interest_payment'],
-//                   'service_fee_payment'        => $row['service_fee_payment'],
-//                   'remaining'                  => $row['remaining'],
-//                   'kasko_amount'               => $row['kasko_amount'],
-//                   'pawnshop_id'                => $row['pawnshop_id'],
-//                   'PGI_ID'                     => $row['PGI_ID'],
-//                   'paid'                       => $applyToInterest > 0 ? $applyToInterest : null,
-//               ]);
-//
-//               if ($dealId) {
-//                   $newPayments[] = [
-//                       'payment_id'        => $newPayment->id,
-//                       'date'              => $row['date'],
-//                       'amount'            => $row['amount'],
-//                       'principal_payment' => $row['principal_payment'],
-//                       'interest_payment'  => $row['interest_payment'],
-//                       'remaining'         => $row['remaining'],
-//                       'created_at'        => now()->toDateTimeString(),
-//                   ];
-//               }
-//            } else {
-//                $payment = $existingPayments[$index];
-//                // Already paid amounts from payment_entries (append-only log)
-//                $alreadyPaidInterest  = (float) ($payment->original_interest_payment - $payment->interest_payment);
-//                $alreadyPaidPrincipal = (float) ($payment->original_principal_payment - $payment->principal_payment);
-//
-//                if ($dealId) {
-//                    $paymentChanges[] = [
-//                        'payment_id'            => $payment->id,
-//                        'old_amount'            => $payment->amount,
-//                        'new_amount'            => $row['amount'],
-//                        'old_date'              => $payment->date,
-//                        'new_date'              => $row['date'],
-//                        'old_paid'              => $payment->paid,
-//                        'old_principal_payment' => $payment->principal_payment,
-//                        'new_principal_payment' => $row['principal_payment'],
-//                        'old_interest_payment'  => $payment->interest_payment,
-//                        'new_interest_payment'  => $row['interest_payment'],
-//                        'old_remaining'         => $payment->remaining,
-//                        'new_remaining'         => $row['remaining'],
-//                        'updated_at'            => now()->toDateTimeString(),
-//                    ];
-//                }
-//
-//                $payment->update([
-//                    'date'                       => $row['date'],
-//                    'to_date'                    => $row['to_date'],
-//                    'from_date'                  => $row['from_date'],
-//                    'days'                       => $row['days'],
-//                    'original_amount'            => $row['amount'],
-//                    'amount'                     => $row['amount'],
-//                    'original_interest_payment'  => $row['interest_payment'],
-//                    'interest_payment'           => $row['interest_payment'],
-//                    'original_principal_payment' => $row['principal_payment'],
-//                    'principal_payment'          => $row['principal_payment'],
-//                    'service_fee_payment'        => $row['service_fee_payment'],
-//                    'remaining'                  => $row['remaining'],
-//                    'PGI_ID'                     => $row['PGI_ID'],
-//                    'paid'                       => $applyToInterest > 0 ? $applyToInterest : null,
-//                ]);
-//
-//                $schedule[] = [
-//                    'date'      => $row['date'],
-//                    'payment'   => round($row['amount'], 3),
-//                    'principal' => round($row['principal_payment'], 3),
-//                    'interest'  => round($row['interest_payment'], 3),
-//                    'balance'   => round($row['remaining'], 3),
-//                ];
-//            }
-//        }
-//
-//        $contract->payment_schedule = $schedule;
-//        $contract->save();
-//
-//        if ($dealId && !empty($paymentChanges)) {
-//            DealAction::create([
-//                'deal_id'         => $dealId,
-//                'actionable_id'   => $contract->id,
-//                'actionable_type' => Contract::class,
-//                'amount'          => 0,
-//                'type'            => 'payment_change',
-//                'description'     => 'Schedule rebuild - payments updated',
-//                'date'            => $startDate,
-//                'history'         => ['payment_changes' => $paymentChanges],
-//            ]);
-//        }
-//
-//        if ($dealId && !empty($newPayments)) {
-//            DealAction::create([
-//                'deal_id'         => $dealId,
-//                'actionable_id'   => $contract->id,
-//                'actionable_type' => Contract::class,
-//                'amount'          => 0,
-//                'type'            => 'new_paid',
-//                'description'     => 'Schedule rebuild - new payments created',
-//                'date'            => $startDate,
-//                'history'         => ['new_payments' => $newPayments],
-//            ]);
-//        }
-//
-//        return $count;
-//    }
 
 }
