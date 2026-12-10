@@ -52,9 +52,8 @@ class MakePaymentPostingDateTest extends TestCase
     public function test_make_payment_is_booked_on_posting_date(): void
     {
         $this->bootLoanApplicationWorld();
+        // Not an admin: any operator may backdate a payment (B15, Q14b).
         $user = $this->userWith(['create_contract', 'pay_contract_amount', 'make_contract_payment']);
-        // Only admins may backdate (PostingDatePolicy, Q14b).
-        $user->assignRole(\Spatie\Permission\Models\Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'api']));
         $h = $this->authHeaders($user);
 
         $res = $this->postJson('/api/contracts', [

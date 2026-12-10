@@ -83,7 +83,7 @@ class PaymentControllerNew extends Controller
             return $reject($error);
         }
 
-        if ($error = $this->postingDatePolicy->validate($date)) {
+        if ($error = $this->postingDatePolicy->validatePaymentDate($date)) {
             return $reject($error);
         }
 
@@ -473,7 +473,7 @@ class PaymentControllerNew extends Controller
         $contract = Contract::findOrFail($request->contract_id);
         $date     = $request->date ?? now()->toDateString();
 
-        if ($error = $this->postingDatePolicy->validate($date)) {
+        if ($error = $this->postingDatePolicy->validatePaymentDate($date)) {
             return $error;
         }
         $breakdown = $this->paymentService->previewPaymentBreakdown(
@@ -549,7 +549,7 @@ class PaymentControllerNew extends Controller
             return $reject($error);
         }
 
-        if ($error = $this->postingDatePolicy->validate($date)) {
+        if ($error = $this->postingDatePolicy->validatePaymentDate($date)) {
             return $reject($error);
         }
 
@@ -904,7 +904,7 @@ class PaymentControllerNew extends Controller
             return $error;
         }
 
-        if ($error = $this->postingDatePolicy->validate($date)) {
+        if ($error = $this->postingDatePolicy->validatePaymentDate($date)) {
             return $error;
         }
 
