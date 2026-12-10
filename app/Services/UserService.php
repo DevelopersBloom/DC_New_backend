@@ -111,10 +111,11 @@ class UserService
     {
         $this->assertCanManage($actor, $user);
 
-        // An admin-issued password is always temporary.
+        // A password issued for someone else is temporary; one set for your own
+        // account is final, since you already know it.
         $user->forceFill([
             'password'             => Hash::make($password),
-            'must_change_password' => true,
+            'must_change_password' => !$actor->is($user),
         ])->save();
     }
 
