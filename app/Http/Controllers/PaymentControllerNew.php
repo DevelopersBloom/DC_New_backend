@@ -52,10 +52,22 @@ class PaymentControllerNew extends Controller
         $this->postingDatePolicy  = $postingDatePolicy;
     }
 
+    /**
+     * B14: the date a payment is booked on — posting_date (the documented field), else
+     * contract_created_date (what the frontend has been sending), else today. Both are
+     * validated as Y-m-d; make-payment forwards to makeFullPayment() with the same request.
+     */
+    private static function postingDate(Request $request): string
+    {
+        return $request->input('posting_date')
+            ?: $request->input('contract_created_date')
+            ?: now()->toDateString();
+    }
+
     public function makePayment(PaymentRequest $request): JsonResponse
     {
         $contract = Contract::findOrFail($request->contract_id);
-        $date = $request->contract_created_date ?? now()->toDateString();
+        $date = self::postingDate($request);
         $idempotencyKey = $request->header('Idempotency-Key');
         // Nothing has been written when a request is rejected: release the key so
         // a corrected retry with the same key is processed instead of getting 409.
@@ -519,6 +531,7 @@ class PaymentControllerNew extends Controller
         $request->validate([
             'contract_id'           => 'required|integer',
             'amount'                => 'required|numeric|min:0',
+            'posting_date'          => 'nullable|date_format:Y-m-d',
             'contract_created_date' => 'nullable|date_format:Y-m-d',
         ]);
 
@@ -526,7 +539,7 @@ class PaymentControllerNew extends Controller
         $totalAmount = $request->amount;
         $payer       = $request->payer;
         $cash        = $request->cash;
-        $date        = $request->contract_created_date ?? Carbon::now()->format('Y-m-d');
+        $date        = self::postingDate($request);
         $today       = Carbon::now()->format('Y-m-d');
 
         // T1: the make-full-payment route reaches here directly, not via makePayment(),
