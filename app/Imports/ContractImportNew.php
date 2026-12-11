@@ -18,6 +18,12 @@ use PhpOffice\PhpSpreadsheet\Shared\Date;
 class ContractImportNew implements ToCollection
 {
     use ContractTrait, OrderTrait;
+
+    /** Imported (historical) contracts take the next numbers; issued orders are not renumbered. */
+    protected function ordersNumberedByDate(): bool
+    {
+        return false;
+    }
     protected $contractService;
     protected $clientService;
 

@@ -220,7 +220,7 @@ trait FileTrait
             'filter' => $filter ?? null,
             'user_id' => auth()->id(),
         ];
-        $new_order = $this->createNumberedOrder($res);
+        $new_order = $this->createNumberedOrderByDate($res);
         return $new_order;
     }
 
@@ -245,7 +245,7 @@ trait FileTrait
             'filter' => $filter,
             'user_id' => auth()->id(),
         ];
-        $new_order = $this->createNumberedOrder($res);
+        $new_order = $this->createNumberedOrderByDate($res);
         return $new_order;
     }
 

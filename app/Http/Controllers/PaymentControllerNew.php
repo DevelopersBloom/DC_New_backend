@@ -967,7 +967,7 @@ class PaymentControllerNew extends Controller
             // ===== Order / History / Deal =====
             $history_type = HistoryType::where('name', 'partial_payment')->first();
             $client_name  = $contract->client->name.' '.$contract->client->surname.' '.$contract->client->middle_name;
-            $new_order    = $this->createNumberedOrder([
+            $new_order    = $this->createNumberedOrderByDate([
                 'contract_id' => $contract->id,
                 'type'        => 'in',
                 'title'       => 'Օրդեր',

@@ -20,6 +20,12 @@ use Maatwebsite\Excel\Concerns\ToCollection;
 class PaymentImportNew implements ToCollection
 {
     use ContractTrait,FileTrait,HistoryTrait;
+
+    /** Imported (historical) payments take the next numbers; issued orders are not renumbered. */
+    protected function ordersNumberedByDate(): bool
+    {
+        return false;
+    }
     protected $paymentService;
     public function __construct(PaymentService $paymentService)
     {
