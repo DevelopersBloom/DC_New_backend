@@ -1202,7 +1202,8 @@ class FileController extends Controller
         // Orders print the luma too (bank orders keep decimals; cash ones are whole dram).
         $amount1 = $this->makeMoney($amount1Value, false, true);
         $user = $order->user ?? \App\Models\User::first();
-        $client = $contract?->client;
+        // Orders without a contract (NDM attraction) name their payer through client_id.
+        $client = $order->client_id ? $order->client : $contract?->client;
         $passportDate = $client?->passport_validity
             ? Carbon::parse($client->passport_validity)->format('d.m.Y')
             : null;
@@ -1216,7 +1217,7 @@ class FileController extends Controller
             'amount1' => $amount1,
             'amount2' => $this->makeMoney($order->amount, false, true),
             'rep_id' => 2211,
-            'num' => $contract->num ?? null,
+            'num' => $contract->num ?? $this->ndmContractNumber($order),
             'order' => $order->order,
             'order_num' => $order->num,
             'date' => isset($order->date) ? $this->formatArmenianDate($order->date) : null,
@@ -1271,7 +1272,7 @@ class FileController extends Controller
             'date' => isset($order->date) ? $this->formatArmenianDate($order->date) : null,
             'receiver' => $order->receiver ?? null,
             'contract_id' => $contract?->num,
-            'num' =>  $contract?->num ?? null,
+            'num' =>  $contract?->num ?? $this->ndmContractNumber($order),
             'order_num' => $order->num ?? null,
             'client' => $this->orderPersonName($order, $client),
             'cl_dob' => $client?->date_of_birth
@@ -1316,6 +1317,27 @@ class FileController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Loan contract number for an order of an NDM operation (no pawn contract):
+     * order → its deal → the journal row of that deal → the LoanNdm. Attraction rows
+     * hang off the loan's base journal, repayment rows off the loan itself.
+     */
+    private function ndmContractNumber(Order $order): ?string
+    {
+        if ($order->filter !== Order::NDM_FILTER) {
+            return null;
+        }
+        $journal = DocumentJournal::with('journalable')
+            ->whereIn('deal_id', \App\Models\Deal::where('order_id', $order->id)->select('id'))
+            ->first();
+        $owner = $journal?->journalable;
+        if ($owner instanceof DocumentJournal) {
+            $owner = $owner->journalable;
+        }
+
+        return $owner instanceof \App\Models\LoanNdm ? $owner->contract_number : null;
     }
 
     public function downloadCostOrderIn($id)

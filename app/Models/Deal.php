@@ -129,6 +129,12 @@ class Deal extends Model
      * DocumentJournal rows directly and don't want that recursive callback
      * re-querying/re-deleting the same rows out from under the in-progress loop.
      */
+    /** True while this deal's own deleting hook is running (or a caller holds withDeletionGuard). */
+    public static function isBeingDeleted(int $dealId): bool
+    {
+        return in_array($dealId, self::$deletingIds, true);
+    }
+
     public static function withDeletionGuard(int $dealId, callable $callback)
     {
         $alreadyGuarded = in_array($dealId, self::$deletingIds, true);
