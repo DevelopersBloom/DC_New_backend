@@ -1170,7 +1170,9 @@ class PaymentService
                     $elapsedDays = max(0, $from->diffInDays($now));
                     $rate        = (float) $contract->interest_rate;
 
-                    $accruedInterest  = min($paidInterest, $balanceBeforeThisPayment * $elapsedDays * $rate / 100);
+                    $accruedInterest  = min($paidInterest, PrepaymentHandler::accruedNotYetRecognized(
+                        $contract->id, $payment, $alreadyPaidInterest, $balanceBeforeThisPayment * $elapsedDays * $rate / 100
+                    ));
                     $deferredInterest = $paidInterest - $accruedInterest;
 
                     $interestAmount  += $accruedInterest;

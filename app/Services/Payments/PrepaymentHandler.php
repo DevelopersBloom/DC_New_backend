@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Models\Payment;
 use App\Models\PaymentEntry;
+use App\Models\Prepayment;
 use App\Services\PrepaymentService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -89,7 +90,10 @@ class PrepaymentHandler
             $elapsedDays = max(0, $from->diffInDays($now));
             $rate        = (float) $contract->interest_rate;
 
-            $accruedInterest  = min($paidInterest, $balanceBefore * $elapsedDays * $rate / 100);
+            // B20 (Q6): only what has accrued and is not yet taken as income.
+            $accruedInterest  = min($paidInterest, self::accruedNotYetRecognized(
+                $contract->id, $payment, $alreadyPaidInterest, $balanceBefore * $elapsedDays * $rate / 100
+            ));
             $deferredInterest = $paidInterest - $accruedInterest;
             // Only the accrued-to-date portion is posted as a real interest payment;
             // the deferred remainder goes into the bucket below.
@@ -147,6 +151,23 @@ class PrepaymentHandler
             'prepayment_interest'  => $deferredInterest,
             'amount'               => $remainingAmount,
         ];
+    }
+
+    /**
+     * B20 (Q6): interest accrued on $payment's period up to the payment date that has
+     * not been taken as income yet. Interest already entered on the row was income,
+     * except the part an earlier early payment deferred into this row's bucket (it
+     * becomes income on the due date). Without this, a second early payment in the
+     * same period took the accrued interest as income again.
+     */
+    public static function accruedNotYetRecognized(int $contractId, $payment, float $alreadyPaidInterest, float $accruedToDate): float
+    {
+        $deferred = (float) Prepayment::where('contract_id', $contractId)
+            ->where('due_date', $payment->to_date ?? $payment->date)
+            ->where('status', 'unpaid')
+            ->sum('interest_amount');
+
+        return max(0.0, $accruedToDate - max(0.0, $alreadyPaidInterest - $deferred));
     }
 
     /**
