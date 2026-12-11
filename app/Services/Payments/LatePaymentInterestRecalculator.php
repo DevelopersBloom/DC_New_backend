@@ -17,8 +17,9 @@ class LatePaymentInterestRecalculator
      * Recalculate and persist adjusted interest for all installments that were
      * crossed (fully or partially) by the actual payment date arriving late.
      *
-     * Runs only for a LATE payment date (see isLate()); on time or early it is a
-     * no-op, so it never overwrites interest that ScheduledPaymentHandler just wrote.
+     * Runs for every open row and every payment date (B21): rows left by an earlier
+     * /recalculate-schedule as of a later date are brought back to the payment date.
+     * It runs before the rows are paid, so it overwrites nothing written for this payment.
      *
      * The interest itself is ScheduledPaymentHandler::recalculateInterest() with the
      * payment date as "now": one calculation for both paths, so neither can overwrite
@@ -35,19 +36,16 @@ class LatePaymentInterestRecalculator
                 ->orderBy('id')
                 ->get();
 
-            if ($allPayments->isEmpty() || !self::isLate($allPayments, $paymentDate)) {
+            if ($allPayments->isEmpty()) {
                 return;
             }
 
-            // Affected = installments whose period started before the payment date.
-            $payDate  = Carbon::parse($paymentDate)->startOfDay();
-            $affected = $allPayments->filter(
-                fn ($p) => Carbon::parse($p->from_date)->startOfDay()->lt($payDate)
+            // B21: every open row, on time or late. /recalculate-schedule persists rows as
+            // of its own (later) date; a payment dated earlier must bring all of them back
+            // to its date, the rows whose period has not started included.
+            $this->scheduledHandler->recalculateInterest(
+                $contract, $allPayments, Carbon::parse($paymentDate)->startOfDay()
             );
-
-            if ($affected->isNotEmpty()) {
-                $this->scheduledHandler->recalculateInterest($contract, $affected, $payDate);
-            }
         });
     }
 

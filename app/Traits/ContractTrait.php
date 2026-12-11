@@ -750,8 +750,9 @@ trait ContractTrait
      * What processPayments()' late-interest recalculation (LatePaymentInterestRecalculator)
      * makes of the open regular rows for a payment on $day, without writing it:
      * 'interest' = each row's period interest, 'amount' = interest + principal of the
-     * rows it recalculates (period started before $day). Empty when that recalculation
-     * would not run: not amortized, or nothing is late.
+     * rows it recalculates (period started before $day). Empty when not amortized.
+     * B21: like the recalculation, it runs on time too, so rows left by a
+     * /recalculate-schedule as of a later date are not taken as they are stored.
      *
      * B04: quote interest on overdue principal. B05 (owner: option A): penalty on the
      * recalculated row amounts, as processPayments() charges it.
@@ -761,8 +762,7 @@ trait ContractTrait
     public function lateRecalculatedRows($contract, $rows, string $day): array
     {
         $rows = collect($rows);
-        if ($contract->payment_type !== 'amortized'
-            || !\App\Services\Payments\LatePaymentInterestRecalculator::isLate($rows, $day)) {
+        if ($contract->payment_type !== 'amortized' || $rows->isEmpty()) {
             return ['interest' => [], 'amount' => []];
         }
 
