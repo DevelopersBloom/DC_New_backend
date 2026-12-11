@@ -369,6 +369,12 @@ class PaymentControllerNew extends Controller
                 $contract->id
             );
 
+            // B17 (Q13b): the last open row can also be closed here, below the payoff
+            // threshold (rows close within 0.01, so a few lumas short still closes them).
+            // A contract with no open rows is completed, like payoff does; the principal
+            // left by those 0.01 closings is not collected.
+            $this->closeContractIfNoOpenRows($contract->id, $date);
+
             // Interest and principal paid both lower the net balance, so bring the
             // client's reserve back to % × net as of the payment date.
             $this->syncClientReserveToTarget($contract->client_id, $date, $contract->id);
@@ -416,6 +422,36 @@ class PaymentControllerNew extends Controller
             ], 500);
         }
     }
+    /**
+     * Completes the contract when make-payment left it with no open rows. The residue
+     * of principal from rows closed within the 0.01 tolerance is zeroed, not collected.
+     */
+    private function closeContractIfNoOpenRows(int $contractId, string $date): void
+    {
+        $contract = Contract::find($contractId);
+        if ($contract->status !== 'initial'
+            || Payment::where('contract_id', $contractId)->where('status', 'initial')->exists()) {
+            return;
+        }
+
+        $oldProvided = (float) $contract->provided_amount;
+        if ($oldProvided != 0) {
+            Modification::create([
+                'subject_type'      => Contract::class,
+                'subject_id'        => $contract->id,
+                'modification_type' => 'Modificator',
+                'field_code'        => 'PrincipalAmount',
+                'element_code'      => 'Amount',
+                'old_value'         => (string) $oldProvided,
+                'new_value'         => '0',
+                'effective_date'    => $date,
+            ]);
+            $contract->provided_amount = 0;
+        }
+
+        $this->updateContractStatus($contract, $date);
+    }
+
     private function updateContractStatus($contract, $date = null)
     {
         $paymentsLeft = $contract->payments->where('status', 'initial');
