@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Golden numbers of A-26-00115: 1,512,727 left after the 540,000 payment of 2026-10-30,
  * 0.11 %/day, payment day 6, deadline 2031-09-09, kept row due 2026-11-06.
+ * Interest per row runs between calendar dates (B18, Q12), not the working days.
  */
 class AnnuityScheduleCalculatorTest extends TestCase
 {
@@ -39,31 +40,37 @@ class AnnuityScheduleCalculatorTest extends TestCase
     {
         $rows = $this->a26_00115();
 
-        $this->assertSame('2026-12-07', $rows[0]['business_due_date']); // 6th is a Sunday
-        $this->assertSame(31, $rows[0]['days']);
-        $this->assertEqualsWithDelta(51583.99, $rows[0]['interest'], 0.01);
-        $this->assertEqualsWithDelta(7839.06, $rows[0]['principal'], 0.01);
+        // B18 (Q12): the due date moves to a working day, interest runs between the
+        // calendar dates (12-06 is a Sunday: due 12-07, interest 30 days to 12-06).
+        $this->assertSame('2026-12-07', $rows[0]['business_due_date']);
+        $this->assertSame('2026-12-06', $rows[0]['calendar_due_date']);
+        $this->assertSame(30, $rows[0]['days']);
+        $this->assertEqualsWithDelta(49919.99, $rows[0]['interest'], 0.01);
+        $this->assertEqualsWithDelta(9503.06, $rows[0]['principal'], 0.01);
         $this->assertEqualsWithDelta(59423.05, $rows[0]['total'], 0.01);
-        $this->assertEqualsWithDelta(1504887.94, $rows[0]['balance_after'], 0.01);
+        $this->assertEqualsWithDelta(1503223.94, $rows[0]['balance_after'], 0.01);
 
         $this->assertSame('2027-01-07', $rows[1]['business_due_date']); // 01-06 holiday
-        $this->assertEqualsWithDelta(51316.68, $rows[1]['interest'], 0.01);
-        $this->assertEqualsWithDelta(8106.37, $rows[1]['principal'], 0.01);
+        $this->assertSame('2026-12-06', $rows[1]['from_date']);
+        $this->assertSame(31, $rows[1]['days']);
+        $this->assertEqualsWithDelta(51259.94, $rows[1]['interest'], 0.01);
+        $this->assertEqualsWithDelta(8163.11, $rows[1]['principal'], 0.01);
 
-        $this->assertSame('2027-02-08', $rows[2]['business_due_date']);
-        $this->assertSame(32, $rows[2]['days']);
-        $this->assertEqualsWithDelta(52686.71, $rows[2]['interest'], 0.01);
+        $this->assertSame('2027-02-08', $rows[2]['business_due_date']); // 02-06 is a Saturday
+        $this->assertSame(31, $rows[2]['days']);
+        $this->assertEqualsWithDelta(50981.57, $rows[2]['interest'], 0.01);
 
         $this->assertSame('2031-08-06', $rows[56]['business_due_date']);
-        $this->assertEqualsWithDelta(3900.87, $rows[56]['interest'], 0.01);
-        $this->assertEqualsWithDelta(55522.18, $rows[56]['principal'], 0.01);
+        $this->assertEqualsWithDelta(3824.64, $rows[56]['interest'], 0.01);
+        $this->assertEqualsWithDelta(55598.41, $rows[56]['principal'], 0.01);
 
         $last = $rows[57];
         $this->assertSame('2031-08-06', $last['from_date']);
+        $this->assertSame('2031-09-09', $last['calendar_due_date']);
         $this->assertSame(34, $last['days']);
-        $this->assertEqualsWithDelta(2344.46, $last['interest'], 0.01);
-        $this->assertEqualsWithDelta(62686.11, $last['principal'], 0.01);
-        $this->assertEqualsWithDelta(65030.57, $last['total'], 0.01);
+        $this->assertEqualsWithDelta(2115.39, $last['interest'], 0.01);
+        $this->assertEqualsWithDelta(56561.19, $last['principal'], 0.01);
+        $this->assertEqualsWithDelta(58676.58, $last['total'], 0.01);
     }
 
     public function test_totals(): void
@@ -71,7 +78,9 @@ class AnnuityScheduleCalculatorTest extends TestCase
         $rows = $this->a26_00115();
 
         $this->assertEqualsWithDelta(1512727.0, array_sum(array_column($rows, 'principal')), 0.01);
-        $this->assertEqualsWithDelta(1939417.42, array_sum(array_column($rows, 'interest')), 1.0);
+        $this->assertEqualsWithDelta(1933063.43, array_sum(array_column($rows, 'interest')), 1.0);
+        // Every calendar day from 2026-11-06 to the deadline is charged exactly once.
+        $this->assertSame(1768, array_sum(array_column($rows, 'days')));
     }
 
     public function test_each_row_interest_is_balance_times_days_times_rate(): void
@@ -90,7 +99,7 @@ class AnnuityScheduleCalculatorTest extends TestCase
         $prev = '2026-11-06';
         foreach ($rows as $row) {
             $this->assertSame($prev, $row['from_date']);
-            $prev = $row['business_due_date'];
+            $prev = $row['calendar_due_date'];
         }
     }
 

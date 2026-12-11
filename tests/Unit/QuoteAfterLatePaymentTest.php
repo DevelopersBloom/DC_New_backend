@@ -24,8 +24,8 @@ use Tests\TestCase;
  * it (the row's recalculated interest_payment), but the quote left it out.
  *
  * 1,000,000 at 0.15 %/day, 12 months from 2026-08-10. Row 1 paid on 09-10; row 2
- * (due 10-12, principal 65,109.45) paid late on 10-20, inside row 3's period.
- * Balance after: 871,331.92. Bare contract/client rows (no reference data locally):
+ * (due 10-12, its interest to the calendar date 10-10, B18) paid late on 10-20, inside
+ * row 3's period. Bare contract/client rows (no reference data locally):
  * strict mode and FK checks are relaxed; DatabaseTransactions rolls everything back.
  */
 class QuoteAfterLatePaymentTest extends TestCase
@@ -131,8 +131,10 @@ class QuoteAfterLatePaymentTest extends TestCase
         $this->pay(round((float) $this->row(1)->amount, 2), '2026-09-10');
         $this->pay(round((float) $this->row(2)->amount, 2), '2026-10-12');
 
-        // 871,331.93 × 13 days (10-12 .. 10-25)
-        $this->assertEqualsWithDelta(871331.93 * 13 * self::RATE, $this->quoteInterest('2026-10-25'), 0.02);
+        // B18 (Q12): row 2 is due on 10-12 (10-10 is a Saturday) but its interest ends on
+        // 10-10, so row 3's runs from 10-10: the balance × 15 days (10-10 .. 10-25).
+        $balance = round((float) $this->row(2)->remaining, 2);
+        $this->assertEqualsWithDelta($balance * 15 * self::RATE, $this->quoteInterest('2026-10-25'), 0.02);
     }
 
     public function test_principal_paid_late_inside_the_period_accrues_until_it_was_paid(): void
@@ -141,8 +143,11 @@ class QuoteAfterLatePaymentTest extends TestCase
         $this->pay($this->everythingDue('2026-10-20'), '2026-10-20');
         $this->assertSame('completed', $this->row(2)->status);
 
-        // 871,331.92 × 13 days + row 2's 65,109.45 for the 8 days it was overdue in row 3's period.
-        $expected = 871331.92 * 13 * self::RATE + 65109.45 * 8 * self::RATE;
+        // The balance × 15 days (row 3's period starts on 10-10, B18) + row 2's principal
+        // for the 10 days of row 3's period before it was paid late on 10-20.
+        $row2 = $this->row(2);
+        $expected = round((float) $row2->remaining, 2) * 15 * self::RATE
+            + round((float) $row2->principal_payment, 2) * 10 * self::RATE;
         $this->assertEqualsWithDelta($expected, $this->quoteInterest('2026-10-25'), 0.02);
     }
 
@@ -154,7 +159,7 @@ class QuoteAfterLatePaymentTest extends TestCase
         // The day before the due date the quote is one day short of the row's interest;
         // on the due date it is the row's recalculated interest — no jump in between.
         $row3 = $this->row(3);
-        $oneDay = 871331.92 * self::RATE;
+        $oneDay = round((float) $this->row(2)->remaining, 2) * self::RATE;
         $this->assertEqualsWithDelta((float) $row3->interest_payment - $oneDay, $this->quoteInterest('2026-11-09'), 0.05);
         $this->assertEqualsWithDelta((float) $row3->interest_payment, $this->quoteInterest('2026-11-10'), 0.05);
     }

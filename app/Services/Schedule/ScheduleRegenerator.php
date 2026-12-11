@@ -235,7 +235,12 @@ class ScheduleRegenerator
             );
         }
 
-        $periodStart   = Carbon::parse($current->to_date ?? $current->date, 'Asia/Yerevan')->startOfDay();
+        // B18 (Q12): the new rows' interest starts where the kept row's ends, from_date +
+        // days: its calendar due date on schedules built since Q12, its working day on
+        // older ones (so no day is charged twice or skipped).
+        $periodStart = $current->from_date && (int) $current->days > 0
+            ? Carbon::parse($current->from_date, 'Asia/Yerevan')->startOfDay()->addDays((int) $current->days)
+            : Carbon::parse($current->to_date ?? $current->date, 'Asia/Yerevan')->startOfDay();
         $calendarStart = Carbon::parse($current->calendar_due_date ?: ($current->to_date ?? $current->date), 'Asia/Yerevan')->startOfDay();
         $anchorDay     = $paymentDay ?? ((int) $contract->payment_day ?: (int) $calendarStart->day);
         if ($anchorDay > 0 && $anchorDay !== (int) $calendarStart->day) {

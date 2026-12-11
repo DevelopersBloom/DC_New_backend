@@ -445,9 +445,12 @@ class   ContractService
             $nextPaymentDate = (clone $currentDate)->addMonths();
             $rawPaymentDate  = $nextPaymentDate->lt($toDate) ? $nextPaymentDate : $toDate;
             $paymentDate     = $this->getNextWorkingDay(clone $rawPaymentDate);
-            $diffDays        = $paymentDate->diffInDays($currentDate);
+            // B18 (Q12): the due date moves to a working day, interest runs between
+            // the calendar dates (the shifted days were counted in two rows).
+            $diffDays        = $rawPaymentDate->diffInDays($currentDate);
 
-            $isLastPayment = $paymentDate->eq($toDate);
+            // The last row is the deadline's, even when the deadline is shifted.
+            $isLastPayment = $rawPaymentDate->eq($toDate);
             if ($isLastPayment) {
                 $diffDays++;
             }
@@ -461,6 +464,7 @@ class   ContractService
                 'from_date'    => $currentDate->format('d.m.Y'),
                 'date'         => $paymentDate->format('Y-m-d'),
                 'to_date'      => $paymentDate->format('Y-m-d'),
+                'calendar_due_date' => $rawPaymentDate->format('Y-m-d'),
                 'days'         => $diffDays,
                 'amount'       => $amount,
                 'original_amount' => $amount,
@@ -501,11 +505,11 @@ class   ContractService
              $rawPaymentDate = $nextPaymentDate->lt($toDate) ? $nextPaymentDate : $toDate;
 
             $paymentDate = $this->getNextWorkingDay(clone $rawPaymentDate);
-            $diffDays = $paymentDate->diffInDays($currentDate);
+            $diffDays = $rawPaymentDate->diffInDays($currentDate);
             $payment['mother'] = 0;
+            $payment['calendar_due_date'] = $rawPaymentDate->format('Y-m-d');
 
-            // Check if it's the last payment
-            if ($paymentDate->eq($toDate)) {
+            if ($rawPaymentDate->eq($toDate)) {
                 $diffDays++;
                 $payment['mother'] = $contract->provided_amount; // Add mother amount for the last payment
                 $payment['last_payment'] = true;
@@ -682,10 +686,11 @@ class   ContractService
             $calendarDate = $firstCalendar->copy()->addMonthsNoOverflow($i);
             $bizDate      = $this->getNextWorkingDay($calendarDate->copy());
 
-            $prevCalendar = $firstCalendar->copy()->addMonthsNoOverflow($i - 1);
-            $fromDate     = $i === 1 ? $firstCalendar->copy() : $this->getNextWorkingDay($prevCalendar->copy());
+            // B18 (Q12): the due date moves to a working day, interest runs between
+            // the calendar dates.
+            $fromDate     = $firstCalendar->copy()->addMonthsNoOverflow($i - 1);
 
-            $daysInPeriod = (int) $fromDate->diffInDays($bizDate);
+            $daysInPeriod = (int) $fromDate->diffInDays($calendarDate);
 
             $interest   = round($balance * $dailyRate * $daysInPeriod, 2);
             $serviceFee = $feeAnnualPct > 0 ? round($balance * $feeDailyRate * $daysInPeriod, 2) : 0.0;
@@ -753,11 +758,11 @@ class   ContractService
             $prevRawDate    = (clone $currentDate)->addMonths($i - 1);
             $rawPaymentDate = (clone $currentDate)->addMonths($i);
 
-            $prevPayDate    = $this->getNextWorkingDay(clone $prevRawDate);
             $paymentDate    = $this->getNextWorkingDay(clone $rawPaymentDate);
 
-            $daysPrev     = $i == 1 ? $prevRawDate : $prevPayDate;
-            $daysInPeriod = $paymentDate->diffInDays($daysPrev);
+            // B18 (Q12): the due date moves to a working day, interest runs between
+            // the calendar dates.
+            $daysInPeriod = $rawPaymentDate->diffInDays($prevRawDate);
 
             $interestMonthlyRate = ($contract->interest_rate / 100) * $daysInPeriod;
             $allMonthlyRate      = $interestMonthlyRate + $feeMonthlyRate;
@@ -785,7 +790,8 @@ class   ContractService
                 'contract_id'                => $contract->id,
                 'date'                       => $paymentDate->format('Y-m-d'),
                 'to_date'                    => $paymentDate->format('Y-m-d'),
-                'from_date'                  => $i == 1 ? $prevRawDate->format('Y-m-d') : $prevPayDate->format('Y-m-d'),
+                'from_date'                  => $prevRawDate->format('Y-m-d'),
+                'calendar_due_date'          => $rawPaymentDate->format('Y-m-d'),
                 'days'                       => $daysInPeriod,
                 'amount'                     => round($monthlyPayment, 10),
                 'original_amount'            => round($monthlyPayment, 10),

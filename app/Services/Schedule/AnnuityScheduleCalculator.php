@@ -20,7 +20,7 @@ class AnnuityScheduleCalculator
      * @param float  $balance          principal still owed once the kept row is paid
      * @param float  $dailyRatePct     contracts.interest_rate (percent per day)
      * @param float  $feeAnnualPct     annual service fee percent (0 = none)
-     * @param Carbon $periodStart      first day of the first new row (kept row's due date)
+     * @param Carbon $periodStart      first day of the first new row's interest (where the kept row's interest ends)
      * @param Carbon $calendarStart    calendar due date of the kept row (anchor of the cadence)
      * @param Carbon $deadline         contracts.deadline
      *
@@ -65,10 +65,13 @@ class AnnuityScheduleCalculator
 
         for ($i = 1; $i <= $months; $i++) {
             $isLast   = ($i === $months);
-            $calendar = $calendarStart->copy()->addMonthsNoOverflow($i);
-            $due      = $isLast ? $lastDue->copy() : WorkingDays::next($calendar->copy());
+            // The last row ends on the deadline itself.
+            $calendar = $isLast ? $deadline->copy() : $calendarStart->copy()->addMonthsNoOverflow($i);
+            $due      = WorkingDays::next($calendar->copy());
 
-            $days     = (int) $fromDate->diffInDays($due);
+            // B18 (Q12): the due date moves to a working day, interest runs to the
+            // calendar date.
+            $days     = (int) $fromDate->diffInDays($calendar);
             $interest = round($left * $dailyRate * $days, 2);
             $fee      = $feeAnnualPct > 0 ? round($left * $feeDailyRate * $days, 2) : 0.0;
 
@@ -83,7 +86,7 @@ class AnnuityScheduleCalculator
             $left = round($left - $principal, 2);
 
             $rows[] = [
-                'calendar_due_date' => $isLast ? $lastDue->toDateString() : $calendar->toDateString(),
+                'calendar_due_date' => $calendar->toDateString(),
                 'business_due_date' => $due->toDateString(),
                 'from_date'         => $fromDate->toDateString(),
                 'days'              => $days,
@@ -95,7 +98,7 @@ class AnnuityScheduleCalculator
                 'is_last'           => $isLast,
             ];
 
-            $fromDate = $due;
+            $fromDate = $calendar;
         }
 
         return $rows;

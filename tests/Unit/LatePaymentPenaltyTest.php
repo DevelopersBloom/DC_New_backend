@@ -106,10 +106,11 @@ class LatePaymentPenaltyTest extends TestCase
         [$row1, $row2] = $this->rows();
 
         // Recalculated: row 2 carries row 1's unpaid principal until the payment date.
-        $this->assertEqualsWithDelta(5760.00, 120000 * 0.0015 * 32, 0.01);
+        // Row 2 is due on 11-02 (11-01 is a Sunday); its interest runs to 11-01 (B18).
+        $this->assertEqualsWithDelta(5580.00, 120000 * 0.0015 * 31, 0.01);
         $amount = (float) $current['penalty_amount']
             + 5400.00 + (float) $row1->principal_payment
-            + 5760.00 + (float) $row2->principal_payment;
+            + 5580.00 + (float) $row2->principal_payment;
 
         $result = app(PaymentService::class)->processPayments(
             Contract::find($this->contract->id), $amount, null, false,
@@ -119,11 +120,11 @@ class LatePaymentPenaltyTest extends TestCase
         );
 
         $this->assertEqualsWithDelta((float) $current['penalty_amount'], $result['penalty'], 0.01, 'charged penalty differs from the shown one');
-        $this->assertEqualsWithDelta(11160.00, $result['interest_amount'], 0.01);
+        $this->assertEqualsWithDelta(10980.00, $result['interest_amount'], 0.01);
         [$row1, $row2] = $this->rows();
         $this->assertSame('completed', $row1->status);
         $this->assertSame('completed', $row2->status, 'row 2 left overdue');
-        $this->assertEqualsWithDelta(5760.00, (float) $row2->entries()->sum('interest_amount'), 0.01);
+        $this->assertEqualsWithDelta(5580.00, (float) $row2->entries()->sum('interest_amount'), 0.01);
         $this->assertEqualsWithDelta(0.0, $result['partial_amount'], 0.01);
     }
 
