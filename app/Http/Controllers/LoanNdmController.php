@@ -16,6 +16,8 @@ use App\Models\Order;
 use App\Models\PostingRule;
 use App\Models\Transaction;
 use App\Services\ActivityService;
+use App\Services\DealUpdateService;
+use App\Services\DocumentNumberService;
 use App\Services\LoanNdmInterestService;
 use App\Traits\ContractTrait;
 use App\Traits\Journalable;
@@ -380,6 +382,8 @@ class LoanNdmController extends Controller
                 $partnerId = $rule->debit_partner_id;
                 $creditPartnerId = $rule->credit_partner_id;
 
+                $order = $this->createNdmOrder($loan, Deal::IN_DEAL, $amount, (bool) $data['cash'], $date, DocumentJournal::LOAN_ATTRACTION);
+
                 $deal = $this->createDeal(
                     $amount,
                     null,
@@ -389,7 +393,7 @@ class LoanNdmController extends Controller
                     Deal::IN_DEAL,
                     null,
                     $creditPartnerId,
-                    null,
+                    $order->id,
                     $data['cash'],
                     null,
                     DocumentJournal::LOAN_ATTRACTION,
@@ -410,6 +414,7 @@ class LoanNdmController extends Controller
                     'debit_partner_id' => $partnerId,
                     'credit_partner_id' => $creditPartnerId,
                     'comment'         => $data['comment'] ?? null,
+                    'cash'            => (bool) $data['cash'],
                     'debit_account_id' => $debitAccountId,
                     'credit_account_id' => $creditAccountId,
                     'user_id'         => auth()->id(),
@@ -478,13 +483,22 @@ class LoanNdmController extends Controller
                 'document_journal_id' => $journal->id,
                 'date'                => optional($journal->date)->format('Y-m-d'),
                 'amount'              => (float)($journal->amount_amd ?? $tx?->amount_amd ?? 0),
-                'cash'                => (bool)$journal->cash,
+                // Attach did not save cash on the journal row; the deal has it.
+                'cash'                => (bool)($journal->deal_id
+                    ? (Deal::whereKey($journal->deal_id)->value('cash') ?? $journal->cash)
+                    : $journal->cash),
                 'account_id'          => (int)$journal->debitAccount->code,
                 'comment'             => $journal->comment,
                 'document_number'     => $journal->document_number,
             ]
         ]);
     }
+    /**
+     * Edits a Վարկի ներգրավում. Only date, amount, cash/bank, comment and document
+     * number change; the accounts and partners stay as they were posted. The journal
+     * row, its Transaction, the cash deal (with the cashbox) and the deal's order are
+     * kept in step.
+     */
     public function updateLoanAttraction(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -492,7 +506,7 @@ class LoanNdmController extends Controller
             'date'                => 'required|date',
             'amount'              => 'required|numeric|min:0.01',
             'cash'                => 'required|boolean',
-            'account_id'          => 'required|integer|exists:chart_of_accounts,id',
+            'account_id'          => 'nullable|integer',
             'comment'             => 'nullable|string|max:500',
             'document_number'     => 'nullable|string|max:64',
         ]);
@@ -500,85 +514,79 @@ class LoanNdmController extends Controller
         try {
             return DB::transaction(function () use ($data) {
                 /** @var DocumentJournal $journal */
-                $journal = DocumentJournal::with(['journalable', 'transactions'])
+                $journal = DocumentJournal::with('journalable')
                     ->lockForUpdate()
                     ->findOrFail($data['document_journal_id']);
 
-                if (!$journal->journalable instanceof LoanNdm) {
+                if ($journal->document_type !== DocumentJournal::LOAN_ATTRACTION) {
+                    throw new \RuntimeException('Journal is not a loan attraction');
+                }
+
+                // Attach hangs each attraction off the loan's base journal; older rows hang off the loan.
+                $owner = $journal->journalable;
+                $baseJournal = $owner instanceof DocumentJournal ? $owner : null;
+                $loan = $baseJournal ? $baseJournal->journalable : $owner;
+                if (!$loan instanceof LoanNdm) {
                     throw new \RuntimeException('Journal is not attached to a LoanNdm');
                 }
 
-                /** @var LoanNdm $loan */
-                $loan   = $journal->journalable;
                 $date   = \Carbon\Carbon::parse($data['date'])->toDateString();
                 $amount = round((float)$data['amount'], 2);
+                $cash   = (bool)$data['cash'];
 
-                $acc33512NV     = ChartOfAccount::idByCode('33512NV');
-                $loanAccountId  = (int)$data['account_id'];
-                $partnerId      = Client::where('company_name', 'Diamond Credit')->value('id') ?? 1;
-                $creditPartnerId= $loan->client_id;
+                $oldDate   = \Carbon\Carbon::parse($journal->date)->toDateString();
+                $oldAmount = round((float)$journal->amount_amd, 2);
+                $oldDocNum = $journal->document_number;
 
-                if (!$acc33512NV || !$loanAccountId || !$partnerId || !$creditPartnerId) {
-                    throw new \RuntimeException('Required accounts/partners not found (33512NV / loan account / partners).');
+                // The attraction's posting: same type, date, amount and document number,
+                // preferring one booked on this row or its base journal.
+                $owners = array_filter([$journal->id, $baseJournal?->id]);
+                $tx = Transaction::query()
+                    ->where('document_type', Transaction::LOAN_ATTRACTION)
+                    ->whereDate('date', $oldDate)
+                    ->where('amount_amd', $oldAmount)
+                    ->when($oldDocNum !== null, fn ($q) => $q->where('document_number', $oldDocNum))
+                    ->orderByRaw(
+                        'CASE WHEN transactionable_type = ? AND transactionable_id IN (' . implode(',', array_map('intval', $owners)) . ') THEN 0 ELSE 1 END',
+                        [DocumentJournal::class]
+                    )
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->first();
+                if (!$tx) {
+                    throw new \RuntimeException('The posting (Transaction) of this attraction was not found; nothing was changed.');
                 }
-                if ($loan->calc_date == $journal->date)
-                {
+
+                if ($loan->calc_date && \Carbon\Carbon::parse($loan->calc_date)->toDateString() === $oldDate) {
                     $loan->calc_date = $date;
                     $loan->save();
                 }
 
+                $docNum = $data['document_number'] ?? $oldDocNum;
+
                 $journal->fill([
-                    'date'               => $date,
-                    'document_number'    => $data['document_number'] ?? $journal->document_number,
-                    'document_type'      => DocumentJournal::LOAN_ATTRACTION,
-                    'currency_id'        => $loan->currency_id,
-                    'amount_amd'         => $amount,
-                    'debit_partner_id'   => $partnerId,
-                    'credit_partner_id'  => $creditPartnerId,
-                    'comment'            => $data['comment'] ?? null,
-                    'debit_account_id'   => $loanAccountId,
-                    'credit_account_id'  => $acc33512NV,
-                    'cash'               => (bool)$data['cash'],
-                    'user_id'            => auth()->id() ?? $journal->user_id,
+                    'date'            => $date,
+                    'document_number' => $docNum,
+                    'amount_amd'      => $amount,
+                    'comment'         => $data['comment'] ?? null,
+                    'cash'            => $cash,
+                    'user_id'         => auth()->id() ?? $journal->user_id,
                 ])->save();
 
-                /** @var Transaction|null $tx */
-                $tx = $journal->transactions()
-                    ->where('document_type', Transaction::LOAN_ATTRACTION)
-                    ->first();
+                $tx->fill([
+                    'date'              => $date,
+                    'disbursement_date' => $date,
+                    'document_number'   => $docNum,
+                    'amount_amd'        => $amount,
+                    'comment'           => $data['comment'] ?? null,
+                    'user_id'           => auth()->id() ?? $tx->user_id,
+                ])->save();
 
-                $txAttrs = [
-                    'date'                => $date,
-                    'document_number'     => $journal->document_number,
-                    'document_type'       => Transaction::LOAN_ATTRACTION,
+                $this->syncAttractionDealAndOrder($journal, $amount, $cash, $date);
 
-                    'debit_account_id'    => $loanAccountId,
-                    'debit_partner_id'    => $partnerId,
-                    'debit_currency_id'   => $loan->currency_id,
-
-                    'credit_account_id'   => $acc33512NV,
-                    'credit_currency_id'  => $loan->currency_id,
-                    'credit_partner_id'   => $creditPartnerId,
-
-                    'amount_amd'          => $amount,
-                    'comment'             => $data['comment'] ?? null,
-                    'user_id'             => auth()->id() ?? $journal->user_id,
-                    'is_system'           => false,
-
-                    'disbursement_date'   => $date,
-
-                    'transactionable_type'=> DocumentJournal::class,
-                    'transactionable_id'  => $journal->id,
-                ];
-
-                if ($tx) {
-                    $tx->fill($txAttrs)->save();
-                } else {
-                    Transaction::create($txAttrs);
-                }
                 $this->activity->log(
                     action: 'loan_attraction_updated',
-                    description: "Updated Loan Attraction for NDM #{$loan->id}, journal #{$journal->id}",
+                    description: "Updated Loan Attraction for NDM #{$loan->id}, journal #{$journal->id}: {$oldDate} {$oldAmount} → {$date} {$amount}",
                     model: DocumentJournal::class,
                     modelId: $journal->id
                 );
@@ -593,6 +601,37 @@ class LoanNdmController extends Controller
                 'error'   => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Brings the attraction's cash deal and its order in line with an edit. The
+     * cashbox moves by the difference (DealUpdateService, pawnshop scope). A new date
+     * or cash/bank side moves the order to its place in its series (placeOrder).
+     * Attractions from before deals were linked (deal_id null) have nothing to sync.
+     */
+    private function syncAttractionDealAndOrder(DocumentJournal $journal, float $amount, bool $cash, string $date): void
+    {
+        $deal = $journal->deal_id ? Deal::find($journal->deal_id) : null;
+        if (!$deal) {
+            return;
+        }
+
+        app(DealUpdateService::class)->updateOne(
+            ['id' => $deal->id, 'amount' => $amount, 'cash' => $cash, 'date' => $date],
+            ['pawnshop' => true]
+        );
+
+        $order = $deal->order_id ? Order::find($deal->order_id) : null;
+        if (!$order) {
+            return;
+        }
+
+        if ((bool)$order->cash !== $cash) {
+            $order->order = $this->getOrder($cash, $order->type);
+        }
+        $order->amount = $amount;
+        $order->save();
+        app(DocumentNumberService::class)->placeOrder($order, $date, $cash);
     }
 
     public function calculateInterest(Request $request)
@@ -835,6 +874,8 @@ class LoanNdmController extends Controller
                 $debitInterestPayment = $ruleInterestPayment->debit_account_id;
                 $creditInterestPayment = $ruleInterestPayment->credit_account_id;
 
+                $order = $this->createNdmOrder($loan, Deal::OUT_DEAL, $interest, (bool) $commonJ['cash'], $data['operation_date'], 'Տոկոսի մարում');
+
                 $deal = $this->createDeal(
                     $interest,
                     null,
@@ -844,7 +885,7 @@ class LoanNdmController extends Controller
                     Deal::OUT_DEAL,
                     null,
                     $clientId,
-                    null,
+                    $order->id,
                     $commonJ['cash'],
                     null,
                     'Տոկոսի մարում',
@@ -898,6 +939,8 @@ class LoanNdmController extends Controller
                 $debitLoanPayment = $ruleLoanPayment->debit_account_id;
                 $creditLoanPayment = $ruleLoanPayment->credit_account_id;
 
+                $order = $this->createNdmOrder($loan, Deal::COST_OUT_DEAL, $principal, (bool) $commonJ['cash'], $data['operation_date'], 'Վարկի մարում');
+
                 $deal = $this->createDeal(
                     $principal,
                     null,
@@ -907,7 +950,7 @@ class LoanNdmController extends Controller
                     Deal::COST_OUT_DEAL,
                     null,
                     $clientId,
-                    null,
+                    $order->id,
                     $commonJ['cash'],
                     null,
                     'Վարկի մարում',
@@ -960,6 +1003,8 @@ class LoanNdmController extends Controller
                 $debitTax = $ruleTax->debit_account_id;
                 $creditTax = $ruleTax->credit_account_id;
 
+                $order = $this->createNdmOrder($loan, Deal::OUT_DEAL, $taxInt, (bool) $commonJ['cash'], $data['operation_date'], 'Հարկի գանձում տոկոսի մարումից');
+
                 $deal = $this->createDeal(
                     $taxInt,
                     null,
@@ -969,7 +1014,7 @@ class LoanNdmController extends Controller
                     Deal::OUT_DEAL,
                     null,
                     $clientId,
-                    null,
+                    $order->id,
                     $commonJ['cash'],
                     null,
                     'Հարկի գանձում տոկոսի մարումից',
@@ -1029,6 +1074,40 @@ class LoanNdmController extends Controller
     }
 
 
+
+    /**
+     * Cash/bank order (Մուտքի / Ելքի օրդեր) for one NDM cash movement, numbered in its
+     * series (IN / OUT / T-IN / T-OUT) and dated on the operation day. The lender is
+     * the order's client, so the printout's Վճարող / Ստացող row shows them.
+     */
+    private function createNdmOrder(LoanNdm $loan, string $type, float $amount, bool $cash, string $date, string $purpose): Order
+    {
+        // Same rounding createDeal applies, so the order and its deal carry one amount.
+        $amount = $cash ? round($amount, 2) : $amount;
+        $client = $loan->client;
+        $receiver = $client
+            ? ($client->type === 'legal'
+                ? $client->company_name
+                : trim($client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')))
+            : null;
+
+        // NDM operations are often entered after the fact: the order goes in at its
+        // date's place in the series, like other dated orders.
+        return app(DocumentNumberService::class)->createOrderAtDate([
+            'type'        => $type,
+            'title'       => $purpose,
+            'pawnshop_id' => $loan->pawnshop_id ?? Auth::user()->pawnshop_id,
+            'order'       => $this->getOrder($cash, $type),
+            'amount'      => $amount,
+            'date'        => Carbon::parse($date)->toDateString(),
+            'purpose'     => $purpose,
+            'receiver'    => $receiver,
+            'client_id'   => $loan->client_id,
+            'cash'        => $cash,
+            'filter'      => Order::NDM_FILTER,
+            'user_id'     => Auth::id(),
+        ]);
+    }
 
 public function loanNdmJournal(Request $request): JsonResponse
     {

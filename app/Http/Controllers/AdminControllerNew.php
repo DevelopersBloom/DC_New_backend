@@ -30,6 +30,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use App\Services\DealUpdateService;
 use App\Services\DealsTableOnlyUpdateService;
+use App\Services\PostingDatePolicy;
 use App\Services\FullPaymentDealReversalService;
 use App\Services\RegularPaymentDealReversalService;
 use App\Services\ReprovideDealReversalService;
@@ -772,7 +773,8 @@ class AdminControllerNew extends Controller
     public function updateDeals(
         Request $request,
         DealsTableOnlyUpdateService $dealsTableOnlyUpdate,
-        DealUpdateService $dealUpdateService
+        DealUpdateService $dealUpdateService,
+        PostingDatePolicy $postingDatePolicy
     ): JsonResponse {
         $validated = $request->validate([
             'deals' => 'required|array',
@@ -798,12 +800,57 @@ class AdminControllerNew extends Controller
             'scopes.deal_actions' => 'sometimes|boolean',
         ]);
 
-        foreach (\App\Models\Deal::whereIn('id', array_column($validated['deals'], 'id'))->get() as $dealToEdit) {
+        $dealsById = \App\Models\Deal::whereIn('id', array_column($validated['deals'], 'id'))->get()->keyBy('id');
+        foreach ($dealsById as $dealToEdit) {
             if ($blocked = $this->scheduleRegeneratedAfter($dealToEdit)) {
                 return $blocked;
             }
         }
 
+        // Explicit scopes (API callers) keep their old meaning.
+        if (array_key_exists('scopes', $validated)) {
+            return $this->updateDealsWithScopes($validated, $dealsTableOnlyUpdate, $dealUpdateService);
+        }
+
+        // Deals page: payments stay deals-table-only, as before. Every other deal
+        // (expense, top-up, NDM, disbursement…) carries its order, history, journal and
+        // transactions along, and its new date follows the payment-date rules.
+        foreach ($validated['deals'] as $dealData) {
+            $deal = $dealsById[$dealData['id']];
+            if (DealUpdateService::isPaymentDeal($deal)) {
+                continue;
+            }
+            if (substr((string) $deal->date, 0, 10) !== $dealData['date']
+                && ($blocked = $postingDatePolicy->validatePaymentDate($dealData['date']))) {
+                return $blocked;
+            }
+        }
+
+        $synced = [];
+        DB::transaction(function () use ($validated, $dealsById, $dealsTableOnlyUpdate, $dealUpdateService, &$synced) {
+            foreach ($validated['deals'] as $dealData) {
+                if (DealUpdateService::isPaymentDeal($dealsById[$dealData['id']])) {
+                    $dealsTableOnlyUpdate->updateOne($dealData);
+                    continue;
+                }
+                $dealUpdateService->updateOne($dealData, DealUpdateService::NON_PAYMENT_SCOPES);
+                $synced[] = (int) $dealData['id'];
+            }
+        });
+
+        return response()->json([
+            'message' => 'Deals updated successfully',
+            'mode' => 'by_deal_type',
+            'synced_deal_ids' => $synced,
+            'scopes_applied' => array_keys(DealUpdateService::NON_PAYMENT_SCOPES),
+        ]);
+    }
+
+    private function updateDealsWithScopes(
+        array $validated,
+        DealsTableOnlyUpdateService $dealsTableOnlyUpdate,
+        DealUpdateService $dealUpdateService
+    ): JsonResponse {
         $scopes = $validated['scopes'] ?? [];
         $useScoped = $dealUpdateService->hasAnyScope($scopes);
 

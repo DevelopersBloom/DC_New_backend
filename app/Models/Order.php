@@ -27,6 +27,8 @@ class Order extends Model
     const ONE_TIME_PAYMENT_FILTER = 'one_time_payment';
     CONST MOTHER_PAYMENT = 'mother_payment';
     const EXECUTION_PURPOSE = 'Իրացում';
+    // Cash → bank top-up: both legs (cash OUT and bank IN) carry this purpose.
+    const BANK_TOPUP_PURPOSE = 'Անկանխիկ հաշվի համալրում';
     protected $fillable = [
         'contract_id',
         'type',

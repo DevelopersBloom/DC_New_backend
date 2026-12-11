@@ -840,13 +840,22 @@ class FileController extends Controller
             return null;
         }
         $templateProcessor = new \PhpOffice\PhpWord\TemplateProcessor($templatePath);
-        $clientInfo = $client->name . ' ' . $client->middle_name . ' ' . $client->surname;
+        // Skip empty parts so a missing middle name doesn't leave a double space.
+        $clientInfo = implode(' ', array_filter(
+            array_map('trim', [(string) $client->name, (string) $client->middle_name, (string) $client->surname]),
+            fn ($part) => $part !== ''
+        ));
         $date = Carbon::parse($contract->date)->format('d.m.Y');
         if ($client->is_married) {
             $templateProcessor->setValues([
                 'date' => $date,
                 'client' => $clientInfo,
-                'model' => $firstItem->model . ' ' . $firstItem->car_make,
+                // The car form stores the brand in `model` ("BMW") and the model in `car_make` ("328 I"),
+                // so `model` goes first — same order as the car application document.
+                'model' => implode(' ', array_filter(
+                    array_map('trim', [(string) $firstItem->model, (string) $firstItem->car_make]),
+                    fn ($part) => $part !== ''
+                )),
                 'lic_pl' => $firstItem->license_plate,
             ]);
         } else {
@@ -1193,7 +1202,8 @@ class FileController extends Controller
         // Orders print the luma too (bank orders keep decimals; cash ones are whole dram).
         $amount1 = $this->makeMoney($amount1Value, false, true);
         $user = $order->user ?? \App\Models\User::first();
-        $client = $contract?->client;
+        // Orders without a contract (NDM attraction) name their payer through client_id.
+        $client = $order->client_id ? $order->client : $contract?->client;
         $passportDate = $client?->passport_validity
             ? Carbon::parse($client->passport_validity)->format('d.m.Y')
             : null;
@@ -1207,12 +1217,12 @@ class FileController extends Controller
             'amount1' => $amount1,
             'amount2' => $this->makeMoney($order->amount, false, true),
             'rep_id' => 2211,
-            'num' => $contract->num ?? null,
+            'num' => $contract->num ?? $this->ndmContractNumber($order),
             'order' => $order->order,
             'order_num' => $order->num,
             'date' => isset($order->date) ? $this->formatArmenianDate($order->date) : null,
             'receiver' => $order->receiver,
-            'client' => $client ? ($client->type === 'legal' ? $client->company_name : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')) : null,
+            'client' => $this->orderPersonName($order, $client),
             'contract_id' => $contract->num ?? null,
             'purpose' => $order->purpose,
             'amount1_text' => $this->numberToText($amount1Value, true),
@@ -1262,9 +1272,9 @@ class FileController extends Controller
             'date' => isset($order->date) ? $this->formatArmenianDate($order->date) : null,
             'receiver' => $order->receiver ?? null,
             'contract_id' => $contract?->num,
-            'num' =>  $contract?->num ?? null,
+            'num' =>  $contract?->num ?? $this->ndmContractNumber($order),
             'order_num' => $order->num ?? null,
-            'client' => $client ? ($client->type === 'legal' ? $client->company_name : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')) : null,
+            'client' => $this->orderPersonName($order, $client),
             'cl_dob' => $client?->date_of_birth
                 ? Carbon::parse($client->date_of_birth)->format('d.m.Y')
                 : null,
@@ -1289,6 +1299,46 @@ class FileController extends Controller
         return response()->file($pathToSave, $headers)->deleteFileAfterSend(true);
     }
 
+
+    /**
+     * Name printed in the Վճարող / Մուտքագրող / Ստացող row of an order. Contract and
+     * client orders print the client as before; orders with neither (cashbox/bank
+     * top-ups) print the person typed in the form, stored in orders.receiver.
+     */
+    private function orderPersonName(Order $order, $client): ?string
+    {
+        if ($client) {
+            return $client->type === 'legal'
+                ? $client->company_name
+                : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '');
+        }
+        if (!$order->contract_id && !$order->client_id) {
+            return $order->receiver ?: null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Loan contract number for an order of an NDM operation (no pawn contract):
+     * order → its deal → the journal row of that deal → the LoanNdm. Attraction rows
+     * hang off the loan's base journal, repayment rows off the loan itself.
+     */
+    private function ndmContractNumber(Order $order): ?string
+    {
+        if ($order->filter !== Order::NDM_FILTER) {
+            return null;
+        }
+        $journal = DocumentJournal::with('journalable')
+            ->whereIn('deal_id', \App\Models\Deal::where('order_id', $order->id)->select('id'))
+            ->first();
+        $owner = $journal?->journalable;
+        if ($owner instanceof DocumentJournal) {
+            $owner = $owner->journalable;
+        }
+
+        return $owner instanceof \App\Models\LoanNdm ? $owner->contract_number : null;
+    }
 
     public function downloadCostOrderIn($id)
     {

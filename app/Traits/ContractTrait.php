@@ -135,7 +135,7 @@ trait ContractTrait
         $order_id = $this->getOrder($cash, $type, $pawnshop_id);
 
         if ($historyTypeName !== 'opening') {
-            $order = $this->createNumberedOrder([
+            $order = $this->createNumberedOrderByDate([
                 'contract_id' => $contract->id,
                 'type' => $type,
                 'title' => 'Օրդեր',

@@ -97,6 +97,33 @@ class DocumentJournal extends Model
         'amount_amd'                 => 'decimal:2',
         'amount_currency'            => 'decimal:2',
     ];
+    /** A Տոկոսի / Վարկի մարում or tax row of an NDM loan whose cash deal is $deal. */
+    private static function isNdmRepaymentDeal(DocumentJournal $journal, ?Deal $deal): bool
+    {
+        return $deal
+            && $deal->filter_type === Deal::NDM_DEAL
+            && in_array($journal->document_type, [self::INTEREST_REPAYMENT, self::LOAN_REPAYMENT, self::TAX_REPAYMENT], true);
+    }
+
+    /**
+     * Repeats (+1) or takes back (-1) an NDM deal's movement in the pawnshop's cash
+     * or bank box: in-deals add money, out-deals take it.
+     */
+    private static function moveNdmDealCash(Deal $deal, int $direction): void
+    {
+        if (!$deal->pawnshop_id || (float) $deal->amount <= 0) {
+            return;
+        }
+        $pawnshop = Pawnshop::find($deal->pawnshop_id);
+        if (!$pawnshop) {
+            return;
+        }
+        $column = $deal->cash ? 'cashbox' : 'bank_cashbox';
+        $sign = $deal->type === Deal::IN_DEAL ? 1 : -1;
+        $pawnshop->{$column} = (float) ($pawnshop->{$column} ?? 0) + $sign * $direction * (float) $deal->amount;
+        $pawnshop->save();
+    }
+
     protected static function booted(): void
     {
         parent::booted();
@@ -142,6 +169,11 @@ class DocumentJournal extends Model
                     $journal->deal &&
                     $journal->journalable_type !== self::class
                 ) {
+                    // An NDM repayment paid money out of the box: put it back. Deal::deleting
+                    // deletes this same row again, so only the outer call moves the money.
+                    if (self::isNdmRepaymentDeal($journal, $journal->deal) && !Deal::isBeingDeleted($journal->deal->id)) {
+                        self::moveNdmDealCash($journal->deal, -1);
+                    }
                     $journal->deal->delete();
                 }
                 self::syncContractProvidedAmountOnMotherPaymentDelete($journal);
@@ -151,6 +183,14 @@ class DocumentJournal extends Model
                     // Query-builder delete (still a soft delete) so Deal::deleting doesn't
                     // re-enter this hook via $deal->documents().
                     if ($journal->deal_id) {
+                        // Take the cash back out of the box and drop the order with the deal.
+                        $deal = Deal::find($journal->deal_id);
+                        if ($deal) {
+                            self::moveNdmDealCash($deal, -1);
+                            if ($deal->order_id) {
+                                Order::whereKey($deal->order_id)->delete();
+                            }
+                        }
                         Deal::whereKey($journal->deal_id)->delete();
                     }
 
@@ -250,8 +290,20 @@ class DocumentJournal extends Model
 
         static::restoring(function (DocumentJournal $journal) {
             DB::transaction(function () use ($journal) {
+                $trashedNdmDeal = $journal->deal_id ? Deal::onlyTrashed()->find($journal->deal_id) : null;
+                if ($trashedNdmDeal && $journal->document_type != self::LOAN_ATTRACTION
+                    && !self::isNdmRepaymentDeal($journal, $trashedNdmDeal)) {
+                    $trashedNdmDeal = null;
+                }
                 if ($journal->deal_id) {
                     $journal->deal()->withTrashed()->restore();
+                }
+                if ($trashedNdmDeal) {
+                    // Undo what delete did: the box moves again and the order comes back.
+                    self::moveNdmDealCash($trashedNdmDeal, 1);
+                    if ($trashedNdmDeal->order_id) {
+                        Order::onlyTrashed()->whereKey($trashedNdmDeal->order_id)->restore();
+                    }
                 }
                 self::syncContractProvidedAmountOnMotherPaymentRestore($journal);
                 if ($journal->document_type == self::LOAN_ATTRACTION) {

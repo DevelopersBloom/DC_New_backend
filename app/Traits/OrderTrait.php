@@ -52,6 +52,28 @@ trait OrderTrait
     {
         return app(DocumentNumberService::class)->createOrder($attributes);
     }
+
+    /**
+     * Payments and contract operations: an order dated before today goes in at its
+     * date's place in its series (later numbers move up by one); today's takes the
+     * next number as createNumberedOrder() does.
+     */
+    protected function createNumberedOrderByDate(array $attributes): Order
+    {
+        $date = isset($attributes['date']) ? substr((string) $attributes['date'], 0, 10) : null;
+
+        if ($date !== null && $date < now()->toDateString() && $this->ordersNumberedByDate()) {
+            return app(DocumentNumberService::class)->createOrderAtDate($attributes);
+        }
+
+        return $this->createNumberedOrder($attributes);
+    }
+
+    /** Bulk imports override this to false: an import must not renumber issued orders. */
+    protected function ordersNumberedByDate(): bool
+    {
+        return true;
+    }
     private function createOrderAndDeal($order_id, string $type, ?string $title, $amount, $purpose, $receiver, $cash,$filter_type,$interestAmount = null,$clientId = null)
     {
         $order = $this->createOrder($type, $title, $amount, $order_id, $purpose, $receiver,$cash);
