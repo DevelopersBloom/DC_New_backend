@@ -140,6 +140,9 @@ class ContractDetailResource extends JsonResource
                     'original_principal_payment' => $payment->original_principal_payment,
                     'interest_payment'           => $payment->interest_payment,
                     'original_interest_payment'  => $payment->original_interest_payment,
+                    // A2: the row's service fee and kasko.
+                    'service_fee_payment'        => (float) ($payment->service_fee_payment ?? 0),
+                    'kasko_amount'               => (float) ($payment->kasko_amount ?? 0),
                     'interest_paid'              => $paidInterest,
                     'principal_paid'             => $paidPrincipal,
                     'interest_remaining'         => $interestRemaining,

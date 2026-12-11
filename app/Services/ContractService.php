@@ -440,9 +440,12 @@ class   ContractService
         $pgi_id        = $startPgiId;
         $rows          = [];
         $calendarDates = [];
+        $month         = 0;
 
         while ($currentDate->lt($toDate)) {
-            $nextPaymentDate = (clone $currentDate)->addMonths();
+            // A9: n months from the start, no overflow (a contract of the 31st falls due
+            // on the last day of shorter months and comes back to the 31st after them).
+            $nextPaymentDate = (clone $fromDate)->addMonthsNoOverflow(++$month);
             $rawPaymentDate  = $nextPaymentDate->lt($toDate) ? $nextPaymentDate : $toDate;
             $paymentDate     = $this->getNextWorkingDay(clone $rawPaymentDate);
             // B18 (Q12): the due date moves to a working day, interest runs between
@@ -492,6 +495,7 @@ class   ContractService
         $pgi_id = $startPgiId;
         $payments      = [];
         $calendarDates = [];
+        $month         = 0;
         while ($currentDate->lt($toDate))
          {
             $payment = [
@@ -499,8 +503,9 @@ class   ContractService
                 'from_date' => $currentDate->format('d.m.Y'),
             ];
 
-            // Determine the next payment date, or use the deadline if it's the last payment
-            $nextPaymentDate = (clone $currentDate)->addMonths();
+            // Determine the next payment date, or use the deadline if it's the last payment.
+            // A9: n months from the start, no overflow (see buildClassicSchedule()).
+            $nextPaymentDate = (clone $fromDate)->addMonthsNoOverflow(++$month);
 //            $paymentDate  = $nextPaymentDate->lt($toDate) ? $nextPaymentDate : $toDate;
              $rawPaymentDate = $nextPaymentDate->lt($toDate) ? $nextPaymentDate : $toDate;
 
@@ -755,8 +760,9 @@ class   ContractService
         for ($i = 1; $i <= $months; $i++) {
             $isLastMonth = ($i === $months);
 
-            $prevRawDate    = (clone $currentDate)->addMonths($i - 1);
-            $rawPaymentDate = (clone $currentDate)->addMonths($i);
+            // A9: no overflow — a contract of the 31st falls due on the last day of shorter months.
+            $prevRawDate    = (clone $currentDate)->addMonthsNoOverflow($i - 1);
+            $rawPaymentDate = (clone $currentDate)->addMonthsNoOverflow($i);
 
             $paymentDate    = $this->getNextWorkingDay(clone $rawPaymentDate);
 

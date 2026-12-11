@@ -298,7 +298,8 @@ class ContractControllerNew extends Controller
             $date = !empty($validatedContract['contract_created_date'])
                 ? Carbon::parse($validatedContract['contract_created_date'], 'Asia/Yerevan')
                 : Carbon::now('Asia/Yerevan');
-            $deadline = $date->copy()->addMonths($contractRequest->validated()['deadline'])->format('Y-m-d');
+            // A9: no overflow (01-31 + 5 months = 06-30, not 07-01), like the schedule.
+            $deadline = $date->copy()->addMonthsNoOverflow((int) $contractRequest->validated()['deadline'])->format('Y-m-d');
             $contract = $this->contractService->createContract($client->id, $contractRequest->validated(), $deadline);
             $category_id = null;
             $items = $itemRequest->validated()['items'];
@@ -343,6 +344,16 @@ class ContractControllerNew extends Controller
 
             $effectiveRates = (new \App\Services\EffectiveRateService())->calculateEffectiveRate($contract);
 
+            // A7: an extreme rate gives an effective rate its column cannot hold (the
+            // insert failed with 500). Refuse it as invalid input instead.
+            if (!self::effectiveRatesFit($effectiveRates)) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'The interest rate is too high: the effective rate cannot be calculated or stored.',
+                    'errors'  => ['interest_rate' => ['The interest rate is too high.']],
+                ], 422);
+            }
+
             $contract->update([
                 'effective_annual_rate'      => $effectiveRates['annual'],
                 'effective_daily_rate'       => $effectiveRates['daily'],
@@ -383,6 +394,28 @@ class ContractControllerNew extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * A7: each effective rate is finite and fits its contracts column:
+     * effective_annual_rate / effective_daily_rate decimal(15,10) (< 100,000),
+     * effective_rate_kasko / effective_rate_annual_kasko decimal(12,6) (< 1,000,000).
+     * Null (not calculated) is fine.
+     */
+    public static function effectiveRatesFit(array $rates): bool
+    {
+        $limits = ['annual' => 1e5, 'daily' => 1e5, 'kasko_daily' => 1e6, 'kasko_annual' => 1e6];
+        foreach ($limits as $key => $limit) {
+            $value = $rates[$key] ?? null;
+            if ($value === null) {
+                continue;
+            }
+            if (!is_finite((float) $value) || abs((float) $value) >= $limit) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -453,7 +486,7 @@ class ContractControllerNew extends Controller
                 ? Carbon::parse($validatedData['contract_created_date'], 'Asia/Yerevan')
                 : Carbon::now('Asia/Yerevan');
             $contract->deadline = $now->copy()
-                ->addMonths((int) $contract->deadline_days)
+                ->addMonthsNoOverflow((int) $contract->deadline_days) // A9
                 ->format('Y-m-d');
             $contract->date = $now;
             $contract->provided_at = $now;
@@ -1165,7 +1198,7 @@ class ContractControllerNew extends Controller
                 $newMonths = (int) $validatedData['months'];
                 $contract->deadline_days = (string) $newMonths;
                 $contract->deadline = Carbon::parse($reprovideDate, 'Asia/Yerevan')
-                    ->addMonths($newMonths)
+                    ->addMonthsNoOverflow($newMonths) // A9
                     ->format('Y-m-d');
             }
 
