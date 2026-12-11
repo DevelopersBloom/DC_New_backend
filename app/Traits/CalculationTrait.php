@@ -39,8 +39,8 @@ trait CalculationTrait
      *
      * $decimals = true keeps the luma instead of cutting them off, rounded to
      * 2 places and shown after a comma only when they are not zero:
-     * 1234.43 → 1.234,43, 1234.00 → 1.234. Without it the decimals are dropped
-     * (cast to int), as every older document expects.
+     * 1234.43 → 1.234,43, 1234.00 → 1.234. Without it the amount is rounded
+     * half-up to whole dram (5113.5 → 5114), as every older document expects.
      */
     public function makeMoney($money, $with_sign = false, bool $decimals = false): string
     {
@@ -52,7 +52,7 @@ trait CalculationTrait
             return $with_sign ? $result . '֏' : $result;
         }
 
-        $string = strval((int) $money);
+        $string = strval((int) round((float) $money));
         if (!$string) {
             $string = '0';
         }
@@ -116,7 +116,7 @@ trait CalculationTrait
         return $cents ? $text . ' ' . sprintf('%02d', $cents) . '/100' : $text;
     }
 
-    $number = (int) $number;
+    $number = (int) round((float) $number);
     $text = '';
 
     $millions = intval($number / 1000000);

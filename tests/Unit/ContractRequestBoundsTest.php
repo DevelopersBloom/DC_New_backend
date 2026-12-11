@@ -56,6 +56,15 @@ class ContractRequestBoundsTest extends TestCase
         ];
     }
 
+    /** N8: the ceiling cannot be below the first disbursement; equal or absent is fine. */
+    public function test_contract_amount_cannot_be_below_provided_amount(): void
+    {
+        $this->assertArrayHasKey('contract_amount', $this->errors(['contract_amount' => 50000, 'provided_amount' => 100000]));
+        $this->assertSame([], $this->errors(['contract_amount' => 100000, 'provided_amount' => 100000]));
+        $this->assertSame([], $this->errors(['contract_amount' => 150000, 'provided_amount' => 100000]));
+        $this->assertSame([], $this->errors(['contract_amount' => null, 'provided_amount' => 100000]));
+    }
+
     public function test_effective_rates_must_fit_their_columns(): void
     {
         // 0.15 %/day and 2.5 %/day (77,622 % a year) fit; 3 %/day (200,496 %) does not.

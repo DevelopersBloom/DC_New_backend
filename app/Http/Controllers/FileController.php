@@ -166,8 +166,8 @@ class FileController extends Controller
             'street' => $client->street,
             'phone' => $client->phone ?? $contract->additional_phone ?? '',
 
-            'contract_amount' => $this->makeMoney((int)$contract->contract_amount),
-            'mother_amount' => $this->makeMoney((int)$contract->estimated_amount),
+            'contract_amount' => $this->makeMoney($contract->contract_amount),
+            'mother_amount' => $this->makeMoney($contract->estimated_amount),
 
             'interest_annual_rate' => $yearlyRate . ' %',
             'effective_annual_rate' => $effectiveRate . ' %',
@@ -184,10 +184,10 @@ class FileController extends Controller
         foreach ($contract->payments as $p) {
             $paymentRows[] = [
                 'p_d' => \Carbon\Carbon::parse($p->date)->format('d.m.Y'),
-                'p_m' => $this->makeMoney((int)$p->principal_payment),
-                'p_i' => $this->makeMoney((int)$p->interest_payment),
-                'p_a' => $this->makeMoney((int)$p->amount),
-                'p_r' => $this->makeMoney((int)$p->remaining),
+                'p_m' => $this->makeMoney($p->principal_payment),
+                'p_i' => $this->makeMoney($p->interest_payment),
+                'p_a' => $this->makeMoney($p->amount),
+                'p_r' => $this->makeMoney($p->remaining),
             ];
         }
 
@@ -441,8 +441,8 @@ class FileController extends Controller
         $templateProcessor->setValues($this->clientTemplateValues($contract) + [
             'num' => $contract->num,
             'date' => \Carbon\Carbon::parse($contract->date)->format('d.m.Y'),
-            'contract_amount' => $this->makeMoney((int)$contract->contract_amount),
-            'mother_amount' => $this->makeMoney((int)$contract->estimated_amount),
+            'contract_amount' => $this->makeMoney($contract->contract_amount),
+            'mother_amount' => $this->makeMoney($contract->estimated_amount),
             'interest_annual_rate' => $yearlyRate . ' %',
             'effective_annual_rate' => $effectiveRate . ' %',
             'deadline' => $deadline,
@@ -483,10 +483,10 @@ class FileController extends Controller
         foreach ($contract->payments as $p) {
             $paymentRows[] = [
                 'p_d' => \Carbon\Carbon::parse($p->date)->format('d.m.Y'),
-                'p_m' => $this->makeMoney((int)$p->principal_payment),
-                'p_i' => $this->makeMoney((int)$p->interest_payment),
-                'p_a' => $this->makeMoney((int)$p->amount),
-                'p_r' => $this->makeMoney((int)$p->remaining),
+                'p_m' => $this->makeMoney($p->principal_payment),
+                'p_i' => $this->makeMoney($p->interest_payment),
+                'p_a' => $this->makeMoney($p->amount),
+                'p_r' => $this->makeMoney($p->remaining),
             ];
         }
         if (!empty($paymentRows) && in_array('p_d', $templateProcessor->getVariables(), true)) {
@@ -506,8 +506,8 @@ class FileController extends Controller
                     'i_own'      => $firstItem->ownership,
                     'i_ident'    => $firstItem->identification,
                     'i_l_p'      => $firstItem->license_plate,
-                    'i_est'      => $this->makeMoney((int)$contract->estimated_amount),
-                    'i_prov'     => $this->makeMoney((int)$amount),
+                    'i_est'      => $this->makeMoney($contract->estimated_amount),
+                    'i_prov'     => $this->makeMoney($amount),
                     'i_desc'     => $contract->description ?? '',
                 ]);
             }
@@ -526,7 +526,7 @@ class FileController extends Controller
                     'i_w'        => $item->weight,
                     'i_cw'       => $item->clear_weight,
                     'i_h'        => $item->hallmark,
-                    'i_am'       => $this->makeMoney((int)$amount),
+                    'i_am'       => $this->makeMoney($amount),
                 ];
 
                 $totals['count']  += $count;
@@ -542,7 +542,7 @@ class FileController extends Controller
                     't_i_c' => $totals['count'],
                     't_i_w' => $totals['weight'],
                     't_i_cw' => $totals['clear_weight'],
-                    't_i_am' => $this->makeMoney((int)$totals['sum']),
+                    't_i_am' => $this->makeMoney($totals['sum']),
                 ]);
             }
         }
@@ -624,9 +624,9 @@ class FileController extends Controller
             'date' => $agreement->date->format('d.m.Y'),
             'main_contract_num' => $contract->num,
             'main_contract_date' => \Carbon\Carbon::parse($contract->date)->format('d.m.Y'),
-            'agreement_amount' => $this->makeMoney((int)$agreement->amount),
-            'contract_amount' => $this->makeMoney((int)$agreement->principal_after),
-            'mother_amount' => $this->makeMoney((int)$contract->estimated_amount),
+            'agreement_amount' => $this->makeMoney($agreement->amount),
+            'contract_amount' => $this->makeMoney($agreement->principal_after),
+            'mother_amount' => $this->makeMoney($contract->estimated_amount),
             'interest_annual_rate' => round($agreement->interest_annual_rate, 2) . ' %',
             // Not recalculated for the tranche — see docs/agreements-plan.md, "Known limitation".
             'effective_annual_rate' => round((float)$agreement->effective_annual_rate, 2) . ' %',
@@ -637,10 +637,10 @@ class FileController extends Controller
 
         $paymentRows = array_map(fn (array $row) => [
             'p_d' => \Carbon\Carbon::parse($row['date'])->format('d.m.Y'),
-            'p_m' => $this->makeMoney((int)$row['principal']),
-            'p_i' => $this->makeMoney((int)$row['interest']),
-            'p_a' => $this->makeMoney((int)$row['amount']),
-            'p_r' => $this->makeMoney((int)$row['remaining']),
+            'p_m' => $this->makeMoney($row['principal']),
+            'p_i' => $this->makeMoney($row['interest']),
+            'p_a' => $this->makeMoney($row['amount']),
+            'p_r' => $this->makeMoney($row['remaining']),
         ], $agreement->schedule ?? []);
 
         if (in_array('p_d', $templateProcessor->getVariables(), true)) {
@@ -796,7 +796,7 @@ class FileController extends Controller
             'date' => \Carbon\Carbon::parse($contract->date)->format('d.m.Y'),
 
             'num' => $contract->num,
-            'contr_amount' => $this->makeMoney((int)$contract->contract_amount),
+            'contr_amount' => $this->makeMoney($contract->contract_amount),
 
             'guarantor' => $guarantorName,
             'g_pass_ser' => $guarantor->passport_series,
@@ -906,18 +906,18 @@ class FileController extends Controller
                 ? $contract->payments->where('status', 'initial')->sum('interest_payment')
                 : $contract->payments->where('status', 'initial')->sum('amount');
 
-            $providedAmount = $this->makeMoney((int)$contract->provided_amount);
+            $providedAmount = $this->makeMoney($contract->provided_amount);
         }
 
         $templateProcessor->setValues([
             'name'               => $categoryTitle,
-            'amount'             => $this->makeMoney((int)$contract->contract_amount),
+            'amount'             => $this->makeMoney($contract->contract_amount),
             'deadline'           => $contract->deadline_days ?? 0,
             'int_rate'           => round($contract->interest_rate * 365, 2),
             'eff_rate'           => round($contract->effective_annual_rate, 2),
 
             'first_paid_date'    => $providedAt && $firstPayment ? \Carbon\Carbon::parse($firstPayment->date)->format('d.m.Y') : '',
-            'first_paid_amount'  => $providedAt && $firstPayment ? $this->makeMoney((int)$firstPayment->amount) : '0',
+            'first_paid_amount'  => $providedAt && $firstPayment ? $this->makeMoney($firstPayment->amount) : '0',
 
             'client'             => $clientName,
             'address'            => $fullAddress,
@@ -927,7 +927,7 @@ class FileController extends Controller
             'category'           => $contract->items->first()?->category?->title ?? 'Վարկ',
 
             'provided_amount' => $providedAmount,
-            'interest_amount'    => $this->makeMoney((int)$interestAmount),
+            'interest_amount'    => $this->makeMoney($interestAmount),
         ]);
 
         $fileName = 'Անհատական_թերթիկ_' . $contract->num . '.docx';
@@ -1006,26 +1006,26 @@ class FileController extends Controller
             'report_end'    => $reportEnd->format('d.m.Y'),
             'report_days'   => $reportStart->diffInDays($reportEnd) + 1,
 
-            'contract_amount' => $this->makeMoney((int)$contract->contract_amount),
-            'provided_amont'  => $this->makeMoney((int)$balanceAtEnd),
+            'contract_amount' => $this->makeMoney($contract->contract_amount),
+            'provided_amont'  => $this->makeMoney($balanceAtEnd),
             'deadline'        => Carbon::parse($contract->deadline)->format('d.m.Y'),
             'int_rate'        => $yearlyRate,
 
             'next_payment_date'      => $nextPayment ? Carbon::parse($nextPayment->to_date)->format('d.m.Y') : '',
-            'next_payment_amount'    => $nextPayment ? $this->makeMoney((int)$nextPayment->amount) : '0',
-            'next_payment_principal' => $nextPayment ? $this->makeMoney((int)$nextPayment->principal_payment) : '0',
-            'next_payment_interest'  => $nextPayment ? $this->makeMoney((int)$nextPayment->interest_payment) : '0',
-            'next_payment_fee'       => $nextPayment ? $this->makeMoney((int)$nextPayment->service_fee_payment) : '0',
+            'next_payment_amount'    => $nextPayment ? $this->makeMoney($nextPayment->amount) : '0',
+            'next_payment_principal' => $nextPayment ? $this->makeMoney($nextPayment->principal_payment) : '0',
+            'next_payment_interest'  => $nextPayment ? $this->makeMoney($nextPayment->interest_payment) : '0',
+            'next_payment_fee'       => $nextPayment ? $this->makeMoney($nextPayment->service_fee_payment) : '0',
 
-            'overdue_total'     => $this->makeMoney((int)($contract->overdue_amount + $contract->overdue_interest)),
-            'overdue_principal' => $this->makeMoney((int)$contract->overdue_amount),
-            'overdue_interest'  => $this->makeMoney((int)$contract->overdue_interest),
+            'overdue_total'     => $this->makeMoney(($contract->overdue_amount + $contract->overdue_interest)),
+            'overdue_principal' => $this->makeMoney($contract->overdue_amount),
+            'overdue_interest'  => $this->makeMoney($contract->overdue_interest),
             'overdue_fee'       => '0',
 
             'overdue_principal_penalty_rate'   => $contract->penalty,
-            'overdue_principal_penalty_amount' => $this->makeMoney((int)$penaltyData['penalty_amount']),
+            'overdue_principal_penalty_amount' => $this->makeMoney($penaltyData['penalty_amount']),
             'overdue_interest_penalty_rate'    => $contract->penalty,
-            'overdue_interest_penalty_amount'  => $this->makeMoney((int)$contract->overdue_amount_interest),
+            'overdue_interest_penalty_amount'  => $this->makeMoney($contract->overdue_amount_interest),
         ]);
 
         $periodDocs = DocumentJournal::query()
@@ -1040,11 +1040,11 @@ class FileController extends Controller
         $sumTotal = $sumPrincipal + $sumInterest + $sumPenalty;
 
         $templateProcessor->setValues([
-            'sum_principal'  => $this->makeMoney((int)$sumPrincipal),
-            'sum_interest'   => $this->makeMoney((int)$sumInterest),
+            'sum_principal'  => $this->makeMoney($sumPrincipal),
+            'sum_interest'   => $this->makeMoney($sumInterest),
             'sum_commission' => '0',
-            'sum_penalty'    => $this->makeMoney((int)$sumPenalty),
-            'sum_total'      => $this->makeMoney((int)$sumTotal),
+            'sum_penalty'    => $this->makeMoney($sumPenalty),
+            'sum_total'      => $this->makeMoney($sumTotal),
         ]);
 
         $transactionTypes = [
@@ -1057,7 +1057,7 @@ class FileController extends Controller
             $transactionRows[] = [
                 't_date'   => $doc->date->format('d.m.Y'),
                 't_desc'   => $doc->document_type,
-                't_amount' => $this->makeMoney((int)$doc->amount_amd),
+                't_amount' => $this->makeMoney($doc->amount_amd),
             ];
         }
         if (!empty($transactionRows)) {
@@ -1078,7 +1078,7 @@ class FileController extends Controller
 
         $templateProcessor->setValues([
             'before_period_date'   => $reportStart->format('d.m.Y'),
-            'before_period_amount' => $this->makeMoney((int)$beforePeriodAmount),
+            'before_period_amount' => $this->makeMoney($beforePeriodAmount),
         ]);
 
         $fileName = $contract->num . '_վարկային_քաղվածք_' . $reportEnd->format('Ymd') . '.docx';
@@ -1121,7 +1121,7 @@ class FileController extends Controller
             'client_passport' => $contract->passport,
             'client_given' => $contract->passport_given,
             'client_address' => $contract->address,
-            'given' => $this->makeMoney((int)$contract->given),
+            'given' => $this->makeMoney($contract->given),
             'given_text' => $this->numberToText($contract->given),
             'contract_id' => $contract->ADB_ID,
             'price' => $contract->given,
@@ -1468,10 +1468,10 @@ class FileController extends Controller
         foreach ($contract->payments as $p) {
             $paymentRows[] = [
                 'p_d' => \Carbon\Carbon::parse($p->date)->format('d.m.Y'),
-                'p_m' => $this->makeMoney((int) $p->principal_payment),
-                'p_i' => $this->makeMoney((int) $p->interest_payment),
-                'p_a' => $this->makeMoney((int) $p->amount),
-                'p_r' => $this->makeMoney((int) $p->remaining),
+                'p_m' => $this->makeMoney($p->principal_payment),
+                'p_i' => $this->makeMoney($p->interest_payment),
+                'p_a' => $this->makeMoney($p->amount),
+                'p_r' => $this->makeMoney($p->remaining),
             ];
         }
 

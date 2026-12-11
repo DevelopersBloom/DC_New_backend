@@ -38,7 +38,15 @@ class PaymentRequest extends FormRequest
             'payer.surname' => 'nullable|string',
             'payer.phone'   => 'nullable|string',
             'cash'              => 'required|boolean',
-            'payment_mechanism' => 'nullable|in:early_split,prepayment,interest,principal',
+            // C7 (owner Q7): only these two are used; interest/principal behaved as early_split.
+            'payment_mechanism' => 'nullable|in:prepayment,early_split',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'payment_mechanism.in' => 'The payment mechanism must be prepayment or early_split.',
         ];
     }
 }

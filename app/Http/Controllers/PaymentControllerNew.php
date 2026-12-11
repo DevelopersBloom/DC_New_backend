@@ -160,8 +160,26 @@ class PaymentControllerNew extends Controller
                 ->orderBy('date')
                 ->orderBy('id')
                 ->get();
+            // B25: a wrong id is the caller's error, not a server error. Every selected id
+            // must be an open row of this contract; paying only the valid ones would let
+            // the operator believe all selected rows were paid.
+            $notPayable = $paymentIds->diff($payments->pluck('id'))->values();
+            if ($paymentIds->isNotEmpty() && $notPayable->isNotEmpty()) {
+                DB::rollBack();
+                return $reject(response()->json([
+                    'success'            => false,
+                    'error_code'         => 'PAYMENT_ROWS_NOT_PAYABLE',
+                    'message'            => 'Some selected installments are already paid or do not belong to this contract: ' . $notPayable->implode(', ') . '.',
+                    'invalid_payment_ids' => $notPayable,
+                ], 422));
+            }
             if ($payments->isEmpty()) {
-                throw new \RuntimeException('No payable rows found');
+                DB::rollBack();
+                return $reject(response()->json([
+                    'success'    => false,
+                    'error_code' => 'NO_OPEN_INSTALLMENTS',
+                    'message'    => 'The contract has no open installments to pay.',
+                ], 422));
             }
 
             $request->merge(['date' => $date]);
@@ -501,9 +519,12 @@ class PaymentControllerNew extends Controller
             'contract_id'       => 'required|exists:contracts,id',
             'amount'            => 'required|numeric|min:0.01',
             'date'              => 'nullable|date',
-            'payment_mechanism' => 'nullable|in:early_split,prepayment,interest,principal',
+            // C7 (owner Q7): the same two values as make-payment.
+            'payment_mechanism' => 'nullable|in:prepayment,early_split',
             'payment_ids'       => 'nullable|array',
             'payment_ids.*'     => 'integer|exists:payments,id',
+        ], [
+            'payment_mechanism.in' => 'The payment mechanism must be prepayment or early_split.',
         ]);
 
         $contract = Contract::findOrFail($request->contract_id);
@@ -516,7 +537,8 @@ class PaymentControllerNew extends Controller
             $contract,
             (float) $request->amount,
             $date,
-            $request->input('payment_mechanism', 'early_split'),
+            // C7: the same default as make-payment, so the preview shows what it will do.
+            $request->input('payment_mechanism', 'prepayment'),
             $request->input('payment_ids', [])
         );
         return response()->json(array_merge(
@@ -908,29 +930,6 @@ class PaymentControllerNew extends Controller
         return $this->laterOperationsError($contract, $date);
     }
 
-    /**
-     * B09 (Q14): a payment can only be the latest operation on the contract. An
-     * operation dated after $date was already split on the balance and schedule this
-     * payment would change, and nothing recalculates it. Same day is allowed.
-     */
-    private function laterOperationsError(Contract $contract, string $date): ?JsonResponse
-    {
-        $laterOperation = \App\Models\Deal::where('contract_id', $contract->id)
-            ->whereDate('date', '>', $date)
-            ->orderBy('date')
-            ->value('date');
-
-        if (!$laterOperation) {
-            return null;
-        }
-
-        return response()->json([
-            'success'    => false,
-            'error_code' => 'LATER_OPERATIONS_EXIST',
-            'message'    => 'There are operations on this contract after ' . $date
-                . ' (first on ' . Carbon::parse($laterOperation)->toDateString() . '). Reverse them first.',
-        ], 422);
-    }
     /**
      * Partial principal payment, booked like make-payment (Q4b): the money pays the
      * penalty due on the posting date first, the rest reduces principal. Everything

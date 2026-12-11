@@ -27,7 +27,8 @@ class ContractRequest extends FormRequest
             // A6: no negative or zero amounts or term, no negative rates.
             'estimated_amount' => 'required|numeric|gt:0',
             'provided_amount' => 'required|numeric|gt:0',
-            'contract_amount' => 'nullable|numeric|min:0',
+            // N8: the ceiling cannot be below what is disbursed at once.
+            'contract_amount' => 'nullable|numeric|min:0|gte:provided_amount',
             'deadline' => 'required|integer|min:1',
             'contract_created_date' => 'nullable|date',
             'description' => 'nullable|string',
@@ -93,6 +94,7 @@ class ContractRequest extends FormRequest
             'provided_amount.numeric' => 'The provided amount must be a numeric value.',
             'provided_amount.gt' => 'The provided amount must be greater than 0.',
             'contract_amount.min' => 'The contract amount cannot be negative.',
+            'contract_amount.gte' => 'The contract amount cannot be less than the provided amount.',
             'deadline.min' => 'The term must be at least 1 month.',
             'interest_rate.required' => 'The interest rate is required.',
             'interest_rate.numeric' => 'The interest rate must be a numeric value.',

@@ -176,7 +176,7 @@ class PaymentService
                     $this->handleRemainingAmount(
                         $contract, $amount, $cash, $payments->last()->id, $deal_id, $date,$timing
                     );
-                    $partial_amount += $amount;
+                    $partial_amount += round((float) $amount, 2);
                 }
                 $amount = 0;
             }
@@ -477,7 +477,12 @@ class PaymentService
             ]);
         }
 
-        if ($amount >= 1) {
+        // B23: every luma received reduces principal. Rows hold 10 decimals and entries 2,
+        // so after a row closes the leftover may carry sub-luma noise (0.0014): rounding
+        // to the luma drops that noise, while a real 0.70 is still booked. The old
+        // ">= 1" check dropped real fractions, which then appeared in no entry.
+        $amount = round((float) $amount, 2);
+        if ($amount > 0) {
             $this->payPartial($contract, $amount, false, $cash, $deal_id, $date, false, true,$timing);
         }
 
@@ -1254,8 +1259,6 @@ class PaymentService
         if ($remaining > 0) {
             if ($paymentMechanism === 'prepayment') {
                 $prepayPrincipal += $remaining;
-            } elseif ($paymentMechanism === 'interest') {
-                $interestAmount += $remaining;
             } else {
                 $principalAmount += $remaining;
             }

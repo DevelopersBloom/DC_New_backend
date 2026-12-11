@@ -146,7 +146,7 @@ class ContractControllerNew extends Controller
             'items.realEstate',
             'items.category',
             'files',
-            'deals',
+            'deals.payerClient', // C8
             'prepayments',
         ])
             ->withMax('payments', 'to_date')
@@ -201,6 +201,17 @@ class ContractControllerNew extends Controller
         ]);
 
         $contract = Contract::findOrFail((int) $id);
+
+        // N7: the payment itself refuses a date before the contract
+        // (PaymentControllerNew::validateFullPaymentContext); so does its quote.
+        $date = $request->query('date');
+        if ($date && $contract->date && $date < Carbon::parse($contract->date)->toDateString()) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'BEFORE_CONTRACT_DATE',
+                'message'    => 'Payment date cannot be before the contract date.',
+            ], 422);
+        }
 
         // Same quote makeFullPayment() validates the amount against — ?date= gives
         // the payoff for a backdated payment (interest/penalty up to that day).
@@ -1123,6 +1134,12 @@ class ContractControllerNew extends Controller
             return response()->json([
                 'message' => 'Re-provide date is outside the allowed range.',
             ], 422);
+        }
+
+        // N9 (Q14): the schedule is rebuilt from $reprovideDate, so no operation may
+        // follow it; the check above only sees fully paid rows by their schedule date.
+        if ($error = $this->laterOperationsError($contract, $reprovideDate)) {
+            return $error;
         }
         // Outstanding interest check (must pass before touching the DB)
         $interestAmount = $this->calculateCurrentPayment($contract)['interest_amount'];

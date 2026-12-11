@@ -24,6 +24,32 @@ trait ContractTrait
 {
     use OrderTrait;
     use ResolvesPayerClient;
+
+    /**
+     * B09 (Q14): a payment can only be the latest operation on the contract. An
+     * operation dated after $date was already split on the balance and schedule this
+     * payment would change, and nothing recalculates it. Same day is allowed.
+     * N9: the same holds for a re-provide, which rebuilds the schedule from $date.
+     */
+    private function laterOperationsError(Contract $contract, string $date): ?\Illuminate\Http\JsonResponse
+    {
+        $laterOperation = Deal::where('contract_id', $contract->id)
+            ->whereDate('date', '>', $date)
+            ->orderBy('date')
+            ->value('date');
+
+        if (!$laterOperation) {
+            return null;
+        }
+
+        return response()->json([
+            'success'    => false,
+            'error_code' => 'LATER_OPERATIONS_EXIST',
+            'message'    => 'There are operations on this contract after ' . $date
+                . ' (first on ' . Carbon::parse($laterOperation)->toDateString() . '). Reverse them first.',
+        ], 422);
+    }
+
     /**
      * Helper method to create order and history entries
      */

@@ -30,6 +30,17 @@ class ContractDetailResource extends JsonResource
             ? $this->agreements->filter(fn ($a) => $a->deal?->history_id)->keyBy(fn ($a) => $a->deal->history_id)
             : collect();
 
+        // C8: the payment's deal per history row, for its third-party payer.
+        $dealsByHistory = $this->deals->filter(fn ($d) => $d->history_id)->keyBy('history_id');
+
+        // C7: due dates whose installment money is still an unpaid prepayment (the bucket
+        // is keyed by the row's due date, see PrepaymentService::createSingle()).
+        $pendingPrepaymentDueDates = $this->prepayments
+            ->where('status', 'unpaid')
+            ->filter(fn ($p) => $p->due_date)
+            ->mapWithKeys(fn ($p) => [Carbon::parse($p->due_date)->toDateString() => true])
+            ->all();
+
         return [
             'contract' => [
                 'id'               => $this->id,
@@ -112,7 +123,7 @@ class ContractDetailResource extends JsonResource
             'seller' => $this->personSummary($this->seller),
             'pledgee' => $this->personSummary($this->pledgee),
 
-            'payments' => $this->payments->map(function ($payment) {
+            'payments' => $this->payments->map(function ($payment) use ($pendingPrepaymentDueDates) {
                 $entries        = $payment->relationLoaded('entries') ? $payment->entries : $payment->entries()->get();
                 $paidTotal      = (float) $entries->sum('amount');
                 $paidInterest   = (float) $entries->sum('interest_amount');
@@ -150,6 +161,10 @@ class ContractDetailResource extends JsonResource
                     'amount_remaining'           => $amountRemaining,
                     'remaining' => $payment->remaining,
                     'status'  => $payment->status,
+                    // C7: paid before its due date, the money still waits as an unpaid
+                    // prepayment (39920) until that date: show it as prepaid, not paid.
+                    'prepaid_pending' => $payment->type === 'regular'
+                        && isset($pendingPrepaymentDueDates[Carbon::parse($payment->to_date ?? $payment->date)->toDateString()]),
                     'type'    => $payment->type,
                     'mother'  => $payment->mother,
                     'discount_amount' => $payment->discount_amount ?? 0
@@ -169,6 +184,7 @@ class ContractDetailResource extends JsonResource
                     'delay_days'       => $deal->delay_days ?? 0,
                     'cash'             => $deal->cash,
                     'date'             => $deal->date ? Carbon::parse($deal->date)->format('d-m-Y') : null,
+                    'payer'            => $this->payerSummary($deal), // C8
                 ];
             }),
             'prepayments' => $this->prepayments->map(function ($prepayment) {
@@ -183,11 +199,12 @@ class ContractDetailResource extends JsonResource
                     'paid_at'          => $prepayment->paid_at ? Carbon::parse($prepayment->paid_at)->format('d-m-Y') : null,
                 ];
             }),
-            'history' => $this->history->map(function ($history) use ($agreementsByHistory) {
+            'history' => $this->history->map(function ($history) use ($agreementsByHistory, $dealsByHistory) {
                 $agreement = $agreementsByHistory->get($history->id);
 
                 return [
                     'agreement' => $agreement ? ['id' => $agreement->id, 'num' => $agreement->num] : null,
+                    'payer'     => $this->payerSummary($dealsByHistory->get($history->id)), // C8
                     'id'   => $history->id,
                     'type' => $history->type->title,
                     'date' => Carbon::parse($history->date)->format('d-m-Y'),
@@ -291,6 +308,25 @@ class ContractDetailResource extends JsonResource
             'prepayments_total_principal' => $this->prepayments->where('status', 'unpaid')->sum(function ($prepayment) {
                 return $prepayment->principal_amount + $prepayment->partial_amount;
             }),
+        ];
+    }
+
+    /**
+     * C8: who paid, when a third party paid for the client (deals.payer_client_id);
+     * null when the client paid.
+     */
+    private function payerSummary($deal): ?array
+    {
+        $payer = $deal?->payer_client_id ? $deal->payerClient : null;
+        if (!$payer) {
+            return null;
+        }
+
+        return [
+            'id'      => $payer->id,
+            'name'    => $payer->name,
+            'surname' => $payer->surname,
+            'phone'   => $payer->phone,
         ];
     }
 

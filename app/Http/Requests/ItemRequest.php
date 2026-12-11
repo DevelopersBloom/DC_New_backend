@@ -35,22 +35,22 @@ class ItemRequest extends FormRequest
             'items.*.imei' => 'nullable|digits:15',
             'items.*.serialNumber' => 'nullable',
 
-            // Gold-specific rules
-            'items.*.weight' => 'required_if:items.*.category.name,gold|nullable|numeric|min:0',
-            'items.*.clear_weight' => 'required_if:items.*.category.name,gold|nullable|numeric|min:0',
+            // Gold-specific rules (required for gold items: see categoryRequiredRules())
+            'items.*.weight' => 'nullable|numeric|min:0',
+            'items.*.clear_weight' => 'nullable|numeric|min:0',
             'items.*.hallmark' => 'nullable|string|max:255',
 
-            // Car-specific rules
-            'items.*.car_make' => 'required_if:items.*.category.name,car|nullable|string|max:255',
-            'items.*.manufacture' => 'required_if:items.*.category.name,car|nullable|integer|min:1900|max:' . date('Y'),
-            'items.*.power' => 'required_if:items.*.category.name,car|nullable|string',
-            'items.*.license_plate' => 'required_if:items.*.category.name,car|nullable|string|max:20',
-            'items.*.color' => 'required_if:items.*.category.name,car|nullable|string|max:50',
-            'items.*.registration_certificate' => 'required_if:items.*.category.name,car|nullable|string|max:50',
-            'items.*.identification_number' => 'required_if:items.*.category.name,car|nullable|string|max:50',
-            'items.*.ownership_certificate' => 'required_if:items.*.category.name,car|nullable|string|max:50',
-            'items.*.issued_by' => 'required_if:items.*.category.name,car|nullable|string|max:255',
-            'items.*.date_of_issuance' => 'required_if:items.*.category.name,car|nullable|date',
+            // Car-specific rules (required for car items: see categoryRequiredRules())
+            'items.*.car_make' => 'nullable|string|max:255',
+            'items.*.manufacture' => 'nullable|integer|min:1900|max:' . date('Y'),
+            'items.*.power' => 'nullable|string',
+            'items.*.license_plate' => 'nullable|string|max:20',
+            'items.*.color' => 'nullable|string|max:50',
+            'items.*.registration_certificate' => 'nullable|string|max:50',
+            'items.*.identification_number' => 'nullable|string|max:50',
+            'items.*.ownership_certificate' => 'nullable|string|max:50',
+            'items.*.issued_by' => 'nullable|string|max:255',
+            'items.*.date_of_issuance' => 'nullable|date',
 
             // Real Estate
             'items.*.certificate_number' => 'nullable|string|max:255',
@@ -64,6 +64,45 @@ class ItemRequest extends FormRequest
             'items.*.unified_reference_number' => 'nullable|string|max:255',
             'items.*.unified_reference_password' => 'nullable|string|max:255',
             'items.*.is_joint' => 'nullable|boolean',
-        ];
+        ] + $this->categoryRequiredRules();
+    }
+
+    /** Fields an item of the category (categories.name) must have. car-purchase is left out on purpose. */
+    public const REQUIRED_BY_CATEGORY = [
+        'gold' => ['weight', 'clear_weight'],
+        'car'  => [
+            'car_make', 'manufacture', 'power', 'license_plate', 'color',
+            'registration_certificate', 'identification_number', 'ownership_certificate',
+            'issued_by', 'date_of_issuance',
+        ],
+    ];
+
+    /**
+     * A10: the request carries only items.*.category_id, so the old
+     * required_if:items.*.category.name rules never fired. The category of each item
+     * is looked up and its fields are required per item index.
+     */
+    private function categoryRequiredRules(): array
+    {
+        $items = $this->input('items');
+        if (!is_array($items)) {
+            return [];
+        }
+
+        $ids = collect($items)->pluck('category_id')->filter(fn ($id) => is_numeric($id))->unique();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+        $names = \App\Models\Category::whereIn('id', $ids)->pluck('name', 'id');
+
+        $rules = [];
+        foreach ($items as $i => $item) {
+            $name = is_array($item) ? ($names[$item['category_id'] ?? null] ?? null) : null;
+            foreach (self::REQUIRED_BY_CATEGORY[$name] ?? [] as $field) {
+                $rules["items.$i.$field"] = 'required';
+            }
+        }
+
+        return $rules;
     }
 }
