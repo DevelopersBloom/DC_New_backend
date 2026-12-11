@@ -840,13 +840,22 @@ class FileController extends Controller
             return null;
         }
         $templateProcessor = new \PhpOffice\PhpWord\TemplateProcessor($templatePath);
-        $clientInfo = $client->name . ' ' . $client->middle_name . ' ' . $client->surname;
+        // Skip empty parts so a missing middle name doesn't leave a double space.
+        $clientInfo = implode(' ', array_filter(
+            array_map('trim', [(string) $client->name, (string) $client->middle_name, (string) $client->surname]),
+            fn ($part) => $part !== ''
+        ));
         $date = Carbon::parse($contract->date)->format('d.m.Y');
         if ($client->is_married) {
             $templateProcessor->setValues([
                 'date' => $date,
                 'client' => $clientInfo,
-                'model' => $firstItem->model . ' ' . $firstItem->car_make,
+                // The car form stores the brand in `model` ("BMW") and the model in `car_make` ("328 I"),
+                // so `model` goes first — same order as the car application document.
+                'model' => implode(' ', array_filter(
+                    array_map('trim', [(string) $firstItem->model, (string) $firstItem->car_make]),
+                    fn ($part) => $part !== ''
+                )),
                 'lic_pl' => $firstItem->license_plate,
             ]);
         } else {
