@@ -263,6 +263,11 @@ DealController extends Controller
 
     public function addCashbox(Request $request)
     {
+        [$date, $blocked] = $this->operationDate($request);
+        if ($blocked) {
+            return $blocked;
+        }
+
         $amount = str_replace(',', '', $request->amount);
         $name = $request->name;
         $receiver = $request->receiver;
@@ -281,7 +286,8 @@ DealController extends Controller
                 'in',
                 $receiver,
                 'Անկանխիկ համալրում անհայտ անձից',
-                false
+                false,
+                $date
             );
 
             return response()->json([
@@ -297,7 +303,8 @@ DealController extends Controller
                 'in',
                 $receiver,
                 'Դրամարկղ համալրում',
-                true
+                true,
+                $date
             );
 
             return response()->json([
@@ -306,13 +313,20 @@ DealController extends Controller
             ]);
         }
 
+        // Cash → bank: the person who takes the cash out and deposits it must be named.
+        $request->validate([
+            'receiver' => 'required|string|max:255',
+        ]);
+        $receiver = trim($request->receiver);
+
         $orderId = $this->createCashboxOrder(
             $name,
             $amount,
             'in',
             $receiver,
-            'Անկանխիկ հաշվին համալրում',
-            false
+            Order::BANK_TOPUP_PURPOSE,
+            false,
+            $date
         );
 
         $orderIdOut = $this->createCashboxOrder(
@@ -320,8 +334,9 @@ DealController extends Controller
             $amount,
             'out',
             $receiver,
-            'Դրամարկղից փոխանցում',
-            true
+            Order::BANK_TOPUP_PURPOSE,
+            true,
+            $date
         );
 
         return response()->json([
@@ -354,6 +369,11 @@ DealController extends Controller
 
     public function makeExpense(Request $request)
     {
+        [$date, $blocked] = $this->operationDate($request);
+        if ($blocked) {
+            return $blocked;
+        }
+
         $name = $request->name;
         $amount = $request->amount;
         $receiver = $request->receiver;
@@ -366,41 +386,42 @@ DealController extends Controller
 
         $filter_type = Order::EXPENSE_FILTER;
         $order_id = $this->getOrder($cash, $type);
-        $this->createOrderAndDeal($order_id,$type,$name,$amount,$purpose,$receiver,$cash,$filter_type,$client_id,$account_number,$basis);
+        $orderId = $this->createOrderAndDeal($order_id,$type,$name,$amount,$purpose,$receiver,$cash,$filter_type,$client_id,$account_number,$basis,$date);
 
         return response()->json([
             'success' => 'success',
-            'order_id' => $order_id
+            // The order's id (the frontend downloads it), not the legacy `order` code.
+            'order_id' => $orderId
         ]);
     }
 
-    private function createCashboxOrder($name,$amount, $type, $receiver,$purpose,$cash)
+    private function createCashboxOrder($name,$amount, $type, $receiver,$purpose,$cash, string $date)
     {
         $order_id = $this->getOrder($cash, $type);
-        $order = $this->createOrder($type, $name, $amount, $order_id, $purpose, $receiver,$cash);
-        $this->createDeal($amount, null, null, null, null, $type, null, null,$order->id,$cash, $receiver,$purpose);
+        $order = $this->createOrder($type, $name, $amount, $order_id, $purpose, $receiver,$cash, date: $date);
+        $this->createDeal($amount, null, null, null, null, $type, null, null,$order->id,$cash, $receiver,$purpose, date: $date);
         return $order->id;
     }
 
-    private function createOrderAndDeal($order_id, string $type, ?string $title, $amount, $purpose, $receiver, $cash,$filter_type, $client_id = null, $account_number = null, $basis = null)
+    private function createOrderAndDeal($order_id, string $type, ?string $title, $amount, $purpose, $receiver, $cash,$filter_type, $client_id = null, $account_number = null, $basis = null, ?string $date = null)
     {
-        $order = $this->createOrder($type, $title, $amount, $order_id, $purpose, $receiver,$cash,$client_id,$account_number,$basis);
-        $this->createDeal($amount, null, null, null, null,$type,null,null,$order->id, $cash,$receiver,$purpose,$filter_type);
+        $order = $this->createOrder($type, $title, $amount, $order_id, $purpose, $receiver,$cash,$client_id,$account_number,$basis,$date);
+        $this->createDeal($amount, null, null, null, null,$type,null,null,$order->id, $cash,$receiver,$purpose,$filter_type, date: $date);
         return $order->id;
     }
 
-    private function createOrder(string $type, ?string $title, $amount, $order_id, $purpose, $receiver,$cash, $client_id = null, $account_number = null, $basis = null)
+    private function createOrder(string $type, ?string $title, $amount, $order_id, $purpose, $receiver,$cash, $client_id = null, $account_number = null, $basis = null, ?string $date = null)
     {
         if ($cash) {
             $amount = round($amount);
         }
-        return $this->createNumberedOrder([
+        $attributes = [
             'type' => $type,
             'title' => $title,
             'pawnshop_id' => auth()->user()->pawnshop_id,
             'order' => $order_id,
             'amount' => $amount,
-            'date' => Carbon::now()->format('Y-m-d'),
+            'date' => $date ?? Carbon::now()->format('Y-m-d'),
             'purpose' => $purpose,
             'receiver' => $receiver,
             'client_id' => $client_id,
@@ -408,7 +429,27 @@ DealController extends Controller
             'basis' => $basis,
             'cash' => $cash,
             'user_id' => auth()->id(),
-        ]);
+        ];
+
+        // A dated operation (expense / top-up form) goes in at its date's place in the
+        // numbering; others keep taking the next number.
+        return $date !== null
+            ? app(\App\Services\DocumentNumberService::class)->createOrderAtDate($attributes)
+            : $this->createNumberedOrder($attributes);
+    }
+
+    /**
+     * Date of an expense / top-up from the form's optional `date` (today when empty),
+     * checked like a payment date: not in the future, not in a closed period.
+     *
+     * @return array{0: string, 1: ?JsonResponse}
+     */
+    private function operationDate(Request $request): array
+    {
+        $request->validate(['date' => 'nullable|date_format:Y-m-d']);
+        $date = $request->input('date') ?: Carbon::now()->format('Y-m-d');
+
+        return [$date, app(\App\Services\PostingDatePolicy::class)->validatePaymentDate($date)];
     }
 
 }

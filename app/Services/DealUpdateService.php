@@ -32,6 +32,25 @@ class DealUpdateService
     'full',
   ];
 
+  /**
+   * What a Deals page edit of a non-payment deal (expense, top-up, NDM, disbursement…)
+   * carries along: its order (date, amount, cash, place in the numbering), history,
+   * journal lines and their transactions. Contract totals, schedule rows and deal
+   * actions are payment bookkeeping and stay out; so does the cashbox balance.
+   */
+  public const NON_PAYMENT_SCOPES = [
+    'order' => true,
+    'history' => true,
+    'documents_journal' => true,
+    'transactions' => true,
+  ];
+
+  /** Payments keep the deals-table-only edit (their dates drive schedules and interest). */
+  public static function isPaymentDeal(Deal $deal): bool
+  {
+    return in_array($deal->filter_type, self::PAYMENT_FILTER_TYPES, true);
+  }
+
   public function updateMany(array $dealsData, array $globalScopes = []): void
   {
     DB::transaction(function () use ($dealsData, $globalScopes) {
@@ -79,16 +98,22 @@ class DealUpdateService
       ? (float) $dealData['principal_amount']
       : $this->resolvePrincipal($deal, $newAmount, $newInterest, $newPenalty);
 
-    Deal::query()->whereKey($deal->id)->update([
-      'amount' => $newAmount,
-      'interest_amount' => $newInterest,
-      'penalty' => $newPenalty,
-      'principal_amount' => $newPrincipal,
-      'cash' => $newCash,
-      'date' => $newDate,
-      'prepayment_principal' => $newPrepaymentPrincipal,
-      'prepayment_interest' => $newPrepaymentInterest,
-    ]);
+    // Write only what was sent (or follows from it): a date-only edit must not turn a
+    // NULL interest/penalty into 0 or give an expense a principal_amount.
+    $dealUpdates = ['date' => $newDate, 'cash' => $newCash];
+    foreach (['amount' => $newAmount, 'interest_amount' => $newInterest, 'penalty' => $newPenalty,
+              'prepayment_principal' => $newPrepaymentPrincipal, 'prepayment_interest' => $newPrepaymentInterest] as $column => $value) {
+      if (array_key_exists($column, $dealData)) {
+        $dealUpdates[$column] = $value;
+      }
+    }
+    $componentsChanged = $newAmount != $oldAmount || $newInterest != $oldInterest || $newPenalty != $oldPenalty;
+    // principal_amount is a payment split; other deals only get it when it is sent.
+    if (array_key_exists('principal_amount', $dealData) || ($componentsChanged && self::isPaymentDeal($deal))) {
+      $dealUpdates['principal_amount'] = $newPrincipal;
+    }
+
+    Deal::query()->whereKey($deal->id)->update($dealUpdates);
 
     $deal->refresh();
 
@@ -186,11 +211,23 @@ class DealUpdateService
       return;
     }
 
-    Order::where('id', $deal->order_id)->update([
-      'amount' => $amount,
-      'cash' => $cash,
-      'date' => $date,
-    ]);
+    // An order that more than one live deal points at is not this deal's alone:
+    // writing one deal's amount/date onto it would corrupt the other.
+    $sharedWith = Deal::where('order_id', $deal->order_id)->whereKeyNot($deal->id)->exists();
+    if ($sharedWith) {
+      return;
+    }
+
+    $order = Order::find($deal->order_id);
+    if (!$order) {
+      return;
+    }
+
+    // Date or cash/bank side changed: the order moves to its new date's place in its
+    // series and later numbers shift (DocumentNumberService::placeOrder).
+    app(DocumentNumberService::class)->placeOrder($order, $date, $cash);
+
+    $order->update(['amount' => $amount]);
   }
 
   private function syncHistory(Deal $deal, float $amount, float $interest, float $penalty, string $date): void

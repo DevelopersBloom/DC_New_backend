@@ -1221,7 +1221,7 @@ class FileController extends Controller
             'order_num' => $order->num,
             'date' => isset($order->date) ? $this->formatArmenianDate($order->date) : null,
             'receiver' => $order->receiver,
-            'client' => $client ? ($client->type === 'legal' ? $client->company_name : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')) : null,
+            'client' => $this->orderPersonName($order, $client),
             'contract_id' => $contract->num ?? null,
             'purpose' => $order->purpose,
             'amount1_text' => $this->numberToText($amount1Value, true),
@@ -1273,7 +1273,7 @@ class FileController extends Controller
             'contract_id' => $contract?->num,
             'num' =>  $contract?->num ?? null,
             'order_num' => $order->num ?? null,
-            'client' => $client ? ($client->type === 'legal' ? $client->company_name : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '')) : null,
+            'client' => $this->orderPersonName($order, $client),
             'cl_dob' => $client?->date_of_birth
                 ? Carbon::parse($client->date_of_birth)->format('d.m.Y')
                 : null,
@@ -1298,6 +1298,25 @@ class FileController extends Controller
         return response()->file($pathToSave, $headers)->deleteFileAfterSend(true);
     }
 
+
+    /**
+     * Name printed in the Վճարող / Մուտքագրող / Ստացող row of an order. Contract and
+     * client orders print the client as before; orders with neither (cashbox/bank
+     * top-ups) print the person typed in the form, stored in orders.receiver.
+     */
+    private function orderPersonName(Order $order, $client): ?string
+    {
+        if ($client) {
+            return $client->type === 'legal'
+                ? $client->company_name
+                : $client->name . ' ' . $client->surname . ' ' . ($client->middle_name ?? '');
+        }
+        if (!$order->contract_id && !$order->client_id) {
+            return $order->receiver ?: null;
+        }
+
+        return null;
+    }
 
     public function downloadCostOrderIn($id)
     {
