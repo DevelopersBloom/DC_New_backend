@@ -153,6 +153,12 @@ class DocumentNumberService
             ? (int) $before + 1
             : (int) ((clone $numbered)->min('num_seq') ?? ((int) $sequence->last_value + 1));
 
+        // Last in the series: take the counter's next number, so a counter set to a new
+        // start (T-OUT 455 while the last order is 452) is followed as createOrder() does.
+        if (!(clone $numbered)->where('num_seq', '>=', $seq)->exists()) {
+            $seq = max($seq, (int) $sequence->last_value + 1);
+        }
+
         // Move the later orders up, highest first so the unique index never clashes.
         (clone $numbered)
             ->where('num_seq', '>=', $seq)
@@ -163,9 +169,15 @@ class DocumentNumberService
                 'num_seq' => DB::raw('num_seq + 1'),
             ]);
 
+        // The counter goes up by one, and never stays below a number already issued.
+        $last = max(
+            (int) $sequence->last_value + 1,
+            $seq,
+            (int) (clone $numbered)->max('num_seq')
+        );
         DB::table('document_sequences')->where('series', $series)
-            ->update(['last_value' => DB::raw('`last_value` + 1'), 'updated_at' => now()]);
-        $sequence->last_value++;
+            ->update(['last_value' => $last, 'updated_at' => now()]);
+        $sequence->last_value = $last;
 
         return $seq;
     }
@@ -223,7 +235,9 @@ class DocumentNumberService
             throw new RuntimeException("Order number series {$series} is not set up (document_sequences).");
         }
 
-        $seq = (int) $row->last_value + 1;
+        // Never reuse a number already issued, even if the counter was set below it.
+        $issued = (int) Order::withTrashed()->where('num_series', $series)->max('num_seq');
+        $seq = max((int) $row->last_value, $issued) + 1;
 
         DB::table('document_sequences')
             ->where('id', $row->id)
