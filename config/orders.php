@@ -19,10 +19,10 @@ return [
 
     'numbering' => [
         'start' => [
-            'IN'    => (int) env('ORDER_NUM_START_IN', 122),
-            'OUT'   => (int) env('ORDER_NUM_START_OUT', 29),
-            'T-IN'  => (int) env('ORDER_NUM_START_T_IN', 413),
-            'T-OUT' => (int) env('ORDER_NUM_START_T_OUT', 444),
+            'IN'    => (int) env('ORDER_NUM_START_IN', 124),
+            'OUT'   => (int) env('ORDER_NUM_START_OUT', 31),
+            'T-IN'  => (int) env('ORDER_NUM_START_T_IN', 421),
+            'T-OUT' => (int) env('ORDER_NUM_START_T_OUT', 456),
         ],
         'pad_length' => 5,
     ],

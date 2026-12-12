@@ -119,7 +119,7 @@ class DocumentNumberService
                     'num_seq' => DB::raw('num_seq - 1'),
                 ]);
             DB::table('document_sequences')->where('series', $oldSeries)
-                ->update(['last_value' => DB::raw('last_value - 1'), 'updated_at' => now()]);
+                ->update(['last_value' => DB::raw('`last_value` - 1'), 'updated_at' => now()]);
             $sequences[$oldSeries]->last_value--;
 
             $seq = $this->openSlot($newSeries, $date, $sequences[$newSeries], $order->id);
@@ -164,7 +164,7 @@ class DocumentNumberService
             ]);
 
         DB::table('document_sequences')->where('series', $series)
-            ->update(['last_value' => DB::raw('last_value + 1'), 'updated_at' => now()]);
+            ->update(['last_value' => DB::raw('`last_value` + 1'), 'updated_at' => now()]);
         $sequence->last_value++;
 
         return $seq;
