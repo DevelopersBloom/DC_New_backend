@@ -829,7 +829,7 @@ class   ContractService
             return $rows;
         }
 
-        foreach (\App\Services\Schedule\KaskoSchedule::anniversaryRows($calendarDates, (string) $contract->date) as $key) {
+        foreach (\App\Services\Schedule\KaskoSchedule::anniversaryRows($calendarDates, (string) $contract->date, $contract->deadline ? (string) $contract->deadline : null) as $key) {
             $rows[$key]['kasko_amount'] = (float) $contract->kasko_amount;
         }
 
@@ -1119,7 +1119,7 @@ class   ContractService
 
         $pgiId = $firstPgiId;
         $kaskoRows = (float) $contract->kasko_amount
-            ? \App\Services\Schedule\KaskoSchedule::anniversaryRows(array_column($rows, 'calendar_due_date'), (string) $contract->date)
+            ? \App\Services\Schedule\KaskoSchedule::anniversaryRows(array_column($rows, 'calendar_due_date'), (string) $contract->date, $contract->deadline ? (string) $contract->deadline : null)
             : [];
         foreach ($rows as $key => $row) {
             $rows[$key]['kasko_amount'] = in_array($key, $kaskoRows, true) ? (float) $contract->kasko_amount : 0;

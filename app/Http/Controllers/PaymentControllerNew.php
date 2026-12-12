@@ -942,9 +942,11 @@ class PaymentControllerNew extends Controller
             'contract_id'  => 'required|exists:contracts,id',
             'amount'       => 'required|numeric|min:0.01',
             'posting_date' => 'nullable|date_format:Y-m-d',
+            'contract_created_date' => 'nullable|date_format:Y-m-d',
         ]);
 
-        $date = $request->posting_date ?? now()->toDateString();
+        // C10-5: the same date as make-payment and make-full-payment (B14).
+        $date = self::postingDate($request);
 
         // Before anything that is created below.
         if ($error = $this->ensureContractOpenForPayment(Contract::findOrFail($request->contract_id))) {
@@ -979,7 +981,10 @@ class PaymentControllerNew extends Controller
             }
 
             // As of the posting date (Q14): only a penalty that existed on that date.
-            $penaltyDue       = (float) $this->countPenalty($contract->id, $date)['penalty_amount'];
+            // C10-3: on the late-recalculated row amounts, as the quote and make-payment
+            // charge it (B05); the stored amounts gave a smaller penalty.
+            $lateAmounts      = $this->paymentService->latePenaltyAmounts($contract, $date);
+            $penaltyDue       = (float) $this->countPenalty($contract->id, $date, $lateAmounts)['penalty_amount'];
             $principalPart    = round(max(0, $amount - $penaltyDue), 2);
             $providedAmount   = (float) $contract->provided_amount;
 
@@ -1054,7 +1059,7 @@ class PaymentControllerNew extends Controller
 
             // ===== Penalty first (Q4b) =====
             $penaltyResult = $this->paymentService->payPenaltyFirst(
-                $contract, $amount, $payer, $cash, $deal->id, $journal->id, $date
+                $contract, $amount, $payer, $cash, $deal->id, $journal->id, $date, $lateAmounts
             );
             $principalPart = round((float) $penaltyResult['amount'], 2);
 
@@ -1133,6 +1138,22 @@ class PaymentControllerNew extends Controller
                 'effective_date'    => $date,
             ]);
 
+            $successPayload = [
+                'success'   => 'success',
+                'message'   => 'Partial payment processed successfully!',
+                'penalty'   => (float) $penaltyResult['penalty'],
+                'principal' => $principalPart,
+            ];
+            // C10-4: a retry with the same key gets this answer back instead of a second
+            // partial payment. Stored in the payment's transaction, as in makePayment().
+            if ($idempotencyKey = $request->header('Idempotency-Key')) {
+                IdempotencyKey::where('key', $idempotencyKey)->update([
+                    'status_code' => 200,
+                    'response'    => json_encode($successPayload),
+                    'locked_at'   => null,
+                ]);
+            }
+
             DB::commit();
 
             // Backdated: the nightly accruals after $date were made on the old
@@ -1156,12 +1177,7 @@ class PaymentControllerNew extends Controller
                 }
             }
 
-            return response()->json([
-                'success'   => 'success',
-                'message'   => 'Partial payment processed successfully!',
-                'penalty'   => (float) $penaltyResult['penalty'],
-                'principal' => $principalPart,
-            ]);
+            return response()->json($successPayload);
         } catch (\Throwable $e) {
             DB::rollBack();
 

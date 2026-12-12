@@ -429,7 +429,7 @@ class ScheduleRegenerator
 
         // A4: the yearly kasko moves with the anniversary row it was on.
         $kaskoRows = (float) $contract->kasko_amount
-            ? KaskoSchedule::anniversaryRows(array_column($plan['new_rows'], 'calendar_due_date'), (string) $contract->date)
+            ? KaskoSchedule::anniversaryRows(array_column($plan['new_rows'], 'calendar_due_date'), (string) $contract->date, $contract->deadline ? (string) $contract->deadline : null)
             : [];
 
         foreach ($plan['new_rows'] as $rowKey => $row) {

@@ -111,9 +111,32 @@ class KaskoScheduleTest extends TestCase
     {
         // Disbursed 06-18, paid on the 10th: installment 11 (due 2027-06-10) is the last before
         // the anniversary. After the short first period the 36 installments end 2029-07-10,
-        // past the third anniversary (2029-06-18), so that year is billed too (installment 35).
-        $this->assertSame([11, 23, 35], $this->kaskoRows(36, '2026-06-18', 10));
+        // past the deadline (2029-06-18): that anniversary starts no year, so no third kasko
+        // (C10-1; it used to be billed on installment 35).
+        $this->assertSame([11, 23], $this->kaskoRows(36, '2026-06-18', 10));
         $this->assertSame([11], $this->kaskoRows(12 + 11, '2026-06-18', 10));
+    }
+
+    /** C10-1: QA's car loan, 24 months from 2026-08-10 paid on the 15th: last row 2028-08-15. */
+    public function test_last_row_after_the_deadline_bills_no_extra_year(): void
+    {
+        // Installment 1 is 2026-09-15, so 11 is 2027-07-15; 23 (2028-07-17) is not billed.
+        $this->assertSame([11], $this->kaskoRows(24, '2026-08-10', 15));
+    }
+
+    /** C10-1: renewals stop at contracts.deadline, whatever the last row's date. */
+    public function test_anniversaries_count_to_the_deadline_not_the_last_row(): void
+    {
+        // A schedule rebuilt after a partial with is_recount, running to 2028-09-05.
+        $dates = [];
+        for ($i = 1; $i <= 24; $i++) {
+            $dates[] = Carbon::parse('2026-09-05')->addMonthsNoOverflow($i)->toDateString();
+        }
+
+        $this->assertSame([10, 22], KaskoSchedule::anniversaryRows($dates, '2026-08-10'));                 // to the last row: 2 years
+        $this->assertSame([10], KaskoSchedule::anniversaryRows($dates, '2026-08-10', '2028-08-10'));       // 24 months: 2027-08-05
+        $this->assertSame([10, 22], KaskoSchedule::anniversaryRows($dates, '2026-08-10', '2029-08-10'));   // 36-month deadline: 2
+        $this->assertSame([10], KaskoSchedule::anniversaryRows($dates, '2026-08-10', '2028-08-10 00:00:00'));
     }
 
     public function test_classic_schedule_bills_it(): void

@@ -930,7 +930,7 @@ class AdminControllerNew extends Controller
                 }
 
                 if ($deal->filter_type === 'partial_payment') {
-                    return $this->handlePartialPaymentDeal($deal);
+                    return $this->handlePartialPaymentDeal($deal, $fullPaymentDealReversalService);
                 }
 
                 $deal->delete();
@@ -1094,7 +1094,7 @@ class AdminControllerNew extends Controller
         ], 200);
     }
 
-    private function handlePartialPaymentDeal(Deal $deal)
+    private function handlePartialPaymentDeal(Deal $deal, FullPaymentDealReversalService $fullPaymentDealReversalService)
     {
         $dealActions = DealAction::where('deal_id', $deal->id)->orderByDesc('id')->get();
 
@@ -1122,8 +1122,46 @@ class AdminControllerNew extends Controller
 
         }
         ContractAmountHistory::where('deal_id', $deal->id)->delete();
+
+        // C10-2: the rest of what the regular-payment reversal undoes. The entries
+        // (penalty_payment, partial_payment) would otherwise still count as paid, e.g.
+        // in countPenalty(); the money would stay in the cashbox; and the registry
+        // modifications would report a payment that no longer exists.
+        PaymentEntry::where('deal_id', $deal->id)->delete();
+        $this->reverseDealCashbox($deal);
+
+        $warnings = [];
+        $contract = Contract::find($deal->contract_id);
+        if ($contract) {
+            $result = $fullPaymentDealReversalService->deleteModificationsForContract(
+                $contract,
+                (string) $deal->date,
+                ['PrincipalAmount', 'AmountsPaid']
+            );
+            foreach ($result['skipped'] as $skipped) {
+                $warnings[] = "Modification ({$skipped['field_code']}) not deleted: {$skipped['reason']}.";
+            }
+        }
+
         $deal->delete();
-        return response()->json(['message' => 'Deal deleted successfully'], 200);
+        return response()->json(['message' => 'Deal deleted successfully', 'warnings' => $warnings], 200);
+    }
+
+    /** Takes an in-deal's money back out of the cashbox it went into (as RegularPaymentDealReversalService). */
+    private function reverseDealCashbox(Deal $deal): void
+    {
+        if (!$deal->pawnshop_id || (float) $deal->amount <= 0) {
+            return;
+        }
+
+        $pawnshop = Pawnshop::find($deal->pawnshop_id);
+        if (!$pawnshop) {
+            return;
+        }
+
+        $column = $deal->cash ? 'cashbox' : 'bank_cashbox';
+        $pawnshop->{$column} = (float) ($pawnshop->{$column} ?? 0) + (float) $deal->amount * ($deal->type === 'in' ? -1 : 1);
+        $pawnshop->save();
     }
 
     private function restoreHistory($history)

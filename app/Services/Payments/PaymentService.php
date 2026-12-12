@@ -250,12 +250,15 @@ class PaymentService
      * payment and its posting, and returns what is left for the rest of the payment.
      * Used by make-payment (processPayments) and make-partial-payment.
      *
+     * @param array<int, float> $amountOverrides row amounts after the late-interest
+     *        recalculation (latePenaltyAmounts()). make-payment runs the recalculation
+     *        before this and passes none; make-partial-payment does not run it (C10-3).
      * @return array{penalty: float, amount: float, delay_days: int}
      */
     public function payPenaltyFirst(
-        $contract, $amount, $payer, $cash, $deal_id, $journal_id, $date
+        $contract, $amount, $payer, $cash, $deal_id, $journal_id, $date, array $amountOverrides = []
     ): array {
-        $result_penalty = $this->countPenalty($contract->id, $date);
+        $result_penalty = $this->countPenalty($contract->id, $date, $amountOverrides);
         $penalty        = $result_penalty['penalty_amount'];
         $delay_days     = $result_penalty['delay_days'];
         $parent_id      = $result_penalty['parent_id'] ?? null;
@@ -1006,6 +1009,18 @@ class PaymentService
         ]);
 
         return $ids->count();
+    }
+
+    /**
+     * B05 (owner: option A): the row amounts the penalty is charged on as of $date,
+     * after the late-interest recalculation, for countPenalty()'s $amountOverrides.
+     * The same amounts the quote, the preview and processFullPayment() use.
+     *
+     * @return array<int, float>
+     */
+    public function latePenaltyAmounts($contract, string $date): array
+    {
+        return $this->lateRecalculatedRows($contract, $this->openRegularRows($contract), $date)['amount'];
     }
 
     /** Open regular schedule rows, the set the late-interest recalculation works on. */

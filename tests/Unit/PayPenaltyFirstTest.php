@@ -4,8 +4,11 @@ namespace Tests\Unit;
 
 use App\Models\Client;
 use App\Models\Contract;
+use App\Models\Deal;
+use App\Models\DocumentJournal;
 use App\Models\Payment;
 use App\Models\PaymentEntry;
+use App\Models\PostingRule;
 use App\Models\User;
 use App\Services\Payments\PaymentService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -23,6 +26,8 @@ class PayPenaltyFirstTest extends TestCase
     use DatabaseTransactions;
 
     private Contract $contract;
+    private DocumentJournal $journal;
+    private Deal $deal;
 
     protected function setUp(): void
     {
@@ -48,6 +53,26 @@ class PayPenaltyFirstTest extends TestCase
             'date' => '2026-11-30', 'from_date' => '2026-10-30', 'to_date' => '2026-11-30',
             'amount' => 50000, 'principal_payment' => 40000, 'interest_payment' => 10000,
         ])->saveQuietly();
+
+        // C10-6: as through the API, the penalty is paid within a deal and posted under the
+        // contract's journal. The rule makes the posting run whatever the database holds;
+        // without it no posting was made and a null journal id went unnoticed.
+        PostingRule::firstOrCreate(
+            ['business_event_filter' => 'pay_penalty_amount'],
+            ['debit_account_id' => null, 'credit_account_id' => null]
+        );
+
+        $this->journal = new DocumentJournal();
+        $this->journal->forceFill([
+            'date' => '2026-10-30', 'document_type' => DocumentJournal::PROVIDE_CONTRACT_AMOUNT, 'amount_amd' => 300000,
+            'journalable_type' => Contract::class, 'journalable_id' => $this->contract->id, 'contract_id' => $this->contract->id,
+        ])->saveQuietly();
+
+        $this->deal = new Deal();
+        $this->deal->forceFill([
+            'contract_id' => $this->contract->id, 'amount' => 20000, 'type' => 'in',
+            'filter_type' => 'partial_payment', 'date' => '2026-12-10', 'cash' => false,
+        ])->saveQuietly();
     }
 
     protected function tearDown(): void
@@ -59,8 +84,16 @@ class PayPenaltyFirstTest extends TestCase
     private function pay(float $amount): array
     {
         return app(PaymentService::class)->payPenaltyFirst(
-            Contract::find($this->contract->id), $amount, null, false, null, null, '2026-12-10'
+            Contract::find($this->contract->id), $amount, null, false, $this->deal->id, $this->journal->id, '2026-12-10'
         );
+    }
+
+    /** The penalty posting of the deal, as DealUpdateService and deal deletion find it. */
+    private function penaltyPostings()
+    {
+        return DocumentJournal::where('deal_id', $this->deal->id)
+            ->where('document_type', DocumentJournal::PAY_PENALTY_AMOUNT)
+            ->get();
     }
 
     private function penaltyRows()
@@ -80,6 +113,11 @@ class PayPenaltyFirstTest extends TestCase
         $this->assertCount(1, $rows);
         $this->assertEquals(500, $rows[0]->amount);
         $this->assertEquals(500, PaymentEntry::where('payment_id', $rows[0]->id)->sum('penalty_amount'));
+
+        $postings = $this->penaltyPostings();
+        $this->assertCount(1, $postings);
+        $this->assertEquals(500, $postings[0]->amount_amd);
+        $this->assertSame($this->journal->id, (int) $postings[0]->journalable_id);
     }
 
     public function test_less_than_the_penalty_all_goes_to_the_penalty(): void
@@ -89,6 +127,7 @@ class PayPenaltyFirstTest extends TestCase
         $this->assertEquals(300, $result['penalty']);
         $this->assertEquals(0, $result['amount']);
         $this->assertEquals(300, PaymentEntry::where('payment_id', $this->penaltyRows()[0]->id)->sum('penalty_amount'));
+        $this->assertEquals(300, $this->penaltyPostings()->sum('amount_amd'));
     }
 
     public function test_without_a_penalty_nothing_is_taken(): void
@@ -100,5 +139,6 @@ class PayPenaltyFirstTest extends TestCase
         $this->assertEquals(0, $result['penalty']);
         $this->assertEquals(20000, $result['amount']);
         $this->assertCount(0, $this->penaltyRows());
+        $this->assertCount(0, $this->penaltyPostings());
     }
 }
