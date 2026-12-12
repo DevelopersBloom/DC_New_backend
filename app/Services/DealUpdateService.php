@@ -456,15 +456,18 @@ class DealUpdateService
     $classification = $classification ?? $this->resolveContractClassificationName($deal->contract_id);
 
     $eventFilter = match ($documentType) {
+      // LP-7: the loss interest has a bank and a cash rule.
       DocumentJournal::PAY_INTEREST_AMOUNT => $classification === 'loss'
-        ? 'pay_interest_amount_loss'
+        ? ($cash ? 'pay_interest_amount_loss_cash' : 'pay_interest_amount_loss')
         : ($cash ? 'pay_interest_amount_cash' : 'pay_interest_amount'),
+      // LP-6: a loss client's principal is income (Cr 63015), as in makePayment().
       DocumentJournal::PAY_MOTHER_AMOUNT,
-      DocumentJournal::PAY_MOTHER_AMOUNT_CASH => $cash
-        ? 'pay_mother_amount_cash'
-        : 'pay_mother_amount',
+      DocumentJournal::PAY_MOTHER_AMOUNT_CASH => $classification === 'loss'
+        ? ($cash ? 'pay_principal_loss_cash' : 'pay_principal_loss')
+        : ($cash ? 'pay_mother_amount_cash' : 'pay_mother_amount'),
+      // LP-2: the loss penalty has a bank and a cash rule, like interest.
       DocumentJournal::PAY_PENALTY_AMOUNT => $classification === 'loss'
-        ? 'pay_penalty_amount_loss'
+        ? ($cash ? 'pay_penalty_amount_loss_cash' : 'pay_penalty_amount_loss')
         : ($cash ? 'pay_penalty_amount_cash' : 'pay_penalty_amount'),
       DocumentJournal::RECOVERY_PRINCIPAL => 'recovery_principal',
       DocumentJournal::RECOVERY_INTEREST => 'recovery_interest',
@@ -484,13 +487,12 @@ class DealUpdateService
       return null;
     }
 
+    // LP-9: a written-off loan keeps the loss rules after the client leaves loss.
     return Contract::query()
       ->where('id', $contractId)
       ->with('client.classification:id,name')
       ->first()
-      ?->client
-      ?->classification
-      ?->name;
+      ?->postingClass();
   }
 
   private function journalAmountForType(?string $documentType, float $interest, float $principal, float $penalty, float $totalAmount): ?float

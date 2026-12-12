@@ -59,25 +59,12 @@ class PrepaymentApplicationService
         if ($principalLegAmount > 0) {
             $contract->left            = max(0, $contract->left - $principalLegAmount);
             $contract->provided_amount = max(0, $contract->provided_amount - $principalLegAmount);
-
-            $rule = $this->getPostingRule('prepayment_apply_principal');
-            $this->postEntry(
-                $date, $docNum, DocumentJournal::PREPAYMENT_APPLY_PRINCIPAL,
-                $principalLegAmount, 'prepayment_apply_principal',
-                $rule->debit_account_id, $rule->credit_account_id,
-                null, $journal->id, $contract->client_id, $contract->id, $rule, $contract
-            );
         }
 
-        if ($interestAmount > 0) {
-            $rule = $this->getPostingRule('prepayment_apply_interest');
-            $this->postEntry(
-                $date, $docNum, DocumentJournal::PREPAYMENT_APPLY_INTEREST,
-                $interestAmount, 'prepayment_apply_interest',
-                $rule->debit_account_id, $rule->credit_account_id,
-                null, $journal->id, $contract->client_id, $contract->id, $rule, $contract
-            );
-        }
+        // LP-8: loss rules and recovery for a written-off loan.
+        $this->postPrepaymentApplication(
+            $contract, $principalLegAmount, $interestAmount, $date, $docNum, null, $journal->id
+        );
 
         $contract->save();
 

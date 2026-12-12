@@ -104,7 +104,10 @@ class ProcessContractDailyRate implements ShouldQueue
                     ->first();
                 $currentClassificationName = $lastClassificationHistory?->classification->name ?? $contract->client->classification->name;
 
-                if ($currentClassificationName === 'loss') {
+                // LP-9 (option B): a loan written off at a move to loss keeps the
+                // off-balance loss accrual (no 16201NI interest, no reserve) after the
+                // client leaves loss, so its payments' loss rules find nothing on 16201NI.
+                if ($currentClassificationName === 'loss' || $contract->isWrittenOff()) {
                     $this->processLossInterest($contract, $journal, $date, $systemUserId);
                     DB::commit();
                     continue;

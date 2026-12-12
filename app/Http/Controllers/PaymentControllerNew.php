@@ -249,7 +249,7 @@ class PaymentControllerNew extends Controller
             $deal->save();
 
             // ===== Posting =====
-            $class    = $contract->client->classification->name;
+            $class    = $contract->postingClass(); // LP-9: written-off loans keep the loss rules
             $clientId = $contract->client_id;
             $docNum   = Transaction::getNextDocumentNumber();
 
@@ -346,7 +346,9 @@ class PaymentControllerNew extends Controller
                 }
 
                 // Off-balance outgoing for principal
-                if ($principal > 0) {
+                // LP-5: same guard as the principal entry above, so principal that comes
+                // only from partial_amount is recovered too.
+                if ($principal > 0 || $partial_amount > 0) {
                     // Write-off reversal: Dr null / Cr 86000 (principal recovery)
                     $this->postEntry(
                         $date,
@@ -688,17 +690,40 @@ class PaymentControllerNew extends Controller
 
             $principalFromBucket = (float) ($fullPaymentResult['principal_from_bucket'] ?? 0);
             $cashPrincipal       = round(max(0, (float) $motherAmount - $principalFromBucket), 2);
+
+            // LP-1: a loss client's loan is written off (principal on 86000, interest on
+            // 86001), so the payoff is income and a recovery, as in makePayment(): the
+            // rules come from resolveEvent() (pay_principal_loss[_cash] Cr 63015,
+            // pay_interest_amount_loss[_cash] Cr 60120). The document types stay the
+            // standard ones, which the payoff reversal and the deal edit look for.
+            $class = $contract->postingClass(); // LP-9
             if ($cashPrincipal > 0) {
-                $ruleKey = $cash ? 'pay_mother_amount_cash' : 'pay_mother_amount';
+                $documentType = $cash ? 'pay_mother_amount_cash' : 'pay_mother_amount';
                 $this->createAccountingTransaction(
-                    $contract, $cashPrincipal, $ruleKey, 'mother_amount_payment', $deal->id, $date
+                    $contract, $cashPrincipal, $this->resolveEvent('pay_mother_amount', $class, $cash, 'principal'),
+                    'mother_amount_payment', $deal->id, $date, false, $documentType
                 );
             }
             if (($interestAmount) > 0) {
-                $ruleKey = $cash ? 'pay_interest_amount_cash' : 'pay_interest_amount';
+                $documentType = $cash ? 'pay_interest_amount_cash' : 'pay_interest_amount';
                 $this->createAccountingTransaction(
-                    $contract, ($interestAmount), $ruleKey, 'interest_payment', $deal->id, $date
+                    $contract, ($interestAmount), $this->resolveEvent('pay_interest_amount', $class, $cash),
+                    'interest_payment', $deal->id, $date, false, $documentType
                 );
+            }
+            if ($class === 'loss') {
+                if ($cashPrincipal > 0) {
+                    $this->createAccountingTransaction(
+                        $contract, $cashPrincipal, 'recovery_principal', 'principal_recovery',
+                        $deal->id, $date, false, DocumentJournal::RECOVERY_PRINCIPAL
+                    );
+                }
+                if ($interestAmount > 0) {
+                    $this->createAccountingTransaction(
+                        $contract, $interestAmount, 'recovery_interest', 'interest_recovery',
+                        $deal->id, $date, false, DocumentJournal::RECOVERY_INTEREST
+                    );
+                }
             }
 
             $balanceRow = $this->partnerAccountBalancesSubquery($date)
@@ -1074,7 +1099,7 @@ class PaymentControllerNew extends Controller
                     $contract, $principalPart, $payer, $cash, $deal->id, $date, $is_recount
                 );
 
-                $class    = $contract->client->classification->name;
+                $class    = $contract->postingClass(); // LP-9: written-off loans keep the loss rules
                 $clientId = $contract->client_id;
                 $docNum   = Transaction::getNextDocumentNumber();
 

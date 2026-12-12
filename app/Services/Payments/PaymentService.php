@@ -272,14 +272,11 @@ class PaymentService
             $amount        = $penaltyResult['amount'];
 
             if ($payed_penalty > 0) {
-                $classification = $contract->client->classification->name ?? '';
-                if ($classification === 'loss') {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_loss')->first();
-                } elseif ($cash) {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_cash')->first();
-                } else {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount')->first();
-                }
+                $classification = $contract->postingClass(); // LP-9: written-off loans keep the loss rules
+                // LP-2: pay_penalty_amount[_loss][_cash] by class and cash flag, as for interest.
+                $rulePenalty = PostingRule::where(
+                    'business_event_filter', $this->resolveEvent('pay_penalty_amount', $classification, (bool) $cash)
+                )->first();
                 if ($rulePenalty) {
                     $userId       = auth()->id();
                     $nextDocNum   = Transaction::getNextDocumentNumber();
@@ -753,14 +750,11 @@ class PaymentService
             $cashAfterPenalty = (float) $penaltyOutcome['amount'];
 
             if ($payedPenalty > 0) {
-                $classification = $contract->client->classification->name ?? '';
-                if ($classification === 'loss') {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_loss')->first();
-                } elseif ($cash) {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount_cash')->first();
-                } else {
-                    $rulePenalty = PostingRule::where('business_event_filter', 'pay_penalty_amount')->first();
-                }
+                $classification = $contract->postingClass(); // LP-9: written-off loans keep the loss rules
+                // LP-2: pay_penalty_amount[_loss][_cash] by class and cash flag, as for interest.
+                $rulePenalty = PostingRule::where(
+                    'business_event_filter', $this->resolveEvent('pay_penalty_amount', $classification, (bool) $cash)
+                )->first();
                 if ($rulePenalty) {
                     $penaltyDocNum = Transaction::getNextDocumentNumber();
                     $this->postEntry(
@@ -860,25 +854,11 @@ class PaymentService
         if ($duePrepayments->isNotEmpty()) {
             $docNum = Transaction::getNextDocumentNumber();
 
-            if ($principalFromBucket > 0) {
-                $rule = $this->getPostingRule('prepayment_apply_principal');
-                $this->postEntry(
-                    $date ?? Carbon::now()->format('Y-m-d'), $docNum, DocumentJournal::PREPAYMENT_APPLY_PRINCIPAL,
-                    $principalFromBucket, 'prepayment_apply_principal_on_closure',
-                    $rule->debit_account_id, $rule->credit_account_id,
-                    $deal_id, $journal?->id, $contract->client_id, $contract->id, $rule, $contract
-                );
-            }
-
-            if ($bucketInterest > 0) {
-                $rule = $this->getPostingRule('prepayment_apply_interest');
-                $this->postEntry(
-                    $date ?? Carbon::now()->format('Y-m-d'), $docNum, DocumentJournal::PREPAYMENT_APPLY_INTEREST,
-                    $bucketInterest, 'prepayment_apply_interest_on_closure',
-                    $rule->debit_account_id, $rule->credit_account_id,
-                    $deal_id, $journal?->id, $contract->client_id, $contract->id, $rule, $contract
-                );
-            }
+            // LP-8: loss rules and recovery for a written-off loan.
+            $this->postPrepaymentApplication(
+                $contract, (float) $principalFromBucket, $bucketInterest,
+                $date ?? Carbon::now()->format('Y-m-d'), $docNum, $deal_id, $journal?->id, '_on_closure'
+            );
 
             if ($refundAmount > 0) {
                 $refundEvent = $cash ? 'prepayment_refund_cash' : 'prepayment_refund';

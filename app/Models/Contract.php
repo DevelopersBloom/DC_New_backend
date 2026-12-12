@@ -189,6 +189,33 @@ class Contract extends Model
         return $this->belongsTo(Client::class);
     }
 
+    /**
+     * LP-9 (owner: option B): a loan written off at a move to loss stays written off
+     * until it closes, whatever the client's class later becomes. Every write-off
+     * (move to loss, disbursement or re-provide to a loss client) posts a
+     * LOSS_RESERVE_AMOUNT journal on the contract. A loss client counts as written
+     * off too, as before.
+     */
+    public function isWrittenOff(): bool
+    {
+        if (($this->client?->classification?->name) === 'loss') {
+            return true;
+        }
+
+        return DocumentJournal::where('contract_id', $this->id)
+            ->where('document_type', DocumentJournal::LOSS_RESERVE_AMOUNT)
+            ->exists();
+    }
+
+    /**
+     * The class a payment's posting rules are chosen by: 'loss' for a written-off
+     * loan (LP-9), otherwise the client's current class.
+     */
+    public function postingClass(): string
+    {
+        return $this->isWrittenOff() ? 'loss' : (string) ($this->client?->classification?->name ?? '');
+    }
+
     public function cancelledBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');

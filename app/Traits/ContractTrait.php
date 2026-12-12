@@ -1101,6 +1101,70 @@ trait ContractTrait
         return $journal;
     }
 
+    /**
+     * LP-8: move a prepayment out of 39920 once it is applied (nightly release on the
+     * due date, or payoff). Standard client: Cr 16200NV / Cr 16201NI. Loss client, whose
+     * loan is written off: Cr 63015 / Cr 60120 plus the recovery Cr 86000 / Cr 86001,
+     * as makePayment() does for money paid on time.
+     */
+    private function postPrepaymentApplication(
+        Contract $contract,
+        float $principal,
+        float $interest,
+        string $date,
+        &$docNum,
+        $dealId,
+        $journalId,
+        string $commentSuffix = ''
+    ): void {
+        $loss = $contract->postingClass() === 'loss'; // LP-9
+        $suffix = $loss ? '_loss' : '';
+
+        if ($principal > 0) {
+            $rule = $this->getPostingRule('prepayment_apply_principal' . $suffix);
+            $this->postEntry(
+                $date, $docNum, DocumentJournal::PREPAYMENT_APPLY_PRINCIPAL,
+                $principal, 'prepayment_apply_principal' . $commentSuffix,
+                $rule->debit_account_id, $rule->credit_account_id,
+                $dealId, $journalId, $contract->client_id, $contract->id, $rule, $contract
+            );
+        }
+
+        if ($interest > 0) {
+            $rule = $this->getPostingRule('prepayment_apply_interest' . $suffix);
+            $this->postEntry(
+                $date, $docNum, DocumentJournal::PREPAYMENT_APPLY_INTEREST,
+                $interest, 'prepayment_apply_interest' . $commentSuffix,
+                $rule->debit_account_id, $rule->credit_account_id,
+                $dealId, $journalId, $contract->client_id, $contract->id, $rule, $contract
+            );
+        }
+
+        if (!$loss) {
+            return;
+        }
+
+        if ($principal > 0) {
+            $rule = $this->getPostingRule('recovery_principal');
+            $this->postEntry(
+                $date, $docNum, DocumentJournal::RECOVERY_PRINCIPAL,
+                $principal, 'principal_recovery',
+                $rule->debit_account_id, $rule->credit_account_id,
+                $dealId, $journalId, $contract->client_id, $contract->id, $rule, $contract
+            );
+        }
+
+        if ($interest > 0) {
+            $rule = $this->getPostingRule('recovery_interest');
+            $this->postEntry(
+                $date, $docNum, DocumentJournal::RECOVERY_INTEREST,
+                $interest, 'interest_recovery',
+                $rule->debit_account_id, $rule->credit_account_id,
+                $dealId, $journalId, $contract->client_id, $contract->id, $rule, $contract
+            );
+        }
+    }
+
     private function getPostingRule(string $filter): PostingRule
     {
         $rule = PostingRule::where('business_event_filter', $filter)->first();
