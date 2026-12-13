@@ -55,7 +55,18 @@ class User extends Authenticatable implements JWTSubject
      */
     public function getJWTCustomClaims()
     {
-        return [];
+        // CU7: ties the token to the password it was issued under; EnsureTokenFresh
+        // rejects it once the password changes.
+        return ['pwd' => $this->passwordFingerprint()];
+    }
+
+    /**
+     * CU7: a short keyed digest of the password hash. Neither the password nor its
+     * hash can be read from it, and it changes whenever the password does.
+     */
+    public function passwordFingerprint(): string
+    {
+        return substr(hash_hmac('sha256', (string) $this->password, (string) config('app.key')), 0, 16);
     }
     /**
      * The attributes that should be cast.

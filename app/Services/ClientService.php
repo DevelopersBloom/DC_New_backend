@@ -50,6 +50,14 @@ class ClientService
         $client->fill($data);
         $client->save();
 
+        // CU3: the branch that serves the client (a contract for another branch's
+        // client) gets it in its list, as Client's old `updated` hook did. Only for a
+        // real user's branch, never a default one.
+        $pawnshopId = auth()->user()?->pawnshop_id;
+        if ($pawnshopId) {
+            ClientPawnshop::firstOrCreate(['client_id' => $client->id, 'pawnshop_id' => $pawnshopId]);
+        }
+
         return $client;
     }
 
@@ -197,8 +205,17 @@ class ClientService
      * @param string|null $secondInput
      * @return mixed
      */
+    /** CU4: most rows one search returns (it feeds an autocomplete). */
+    private const SEARCH_LIMIT = 50;
+
     public function search(?string $firstInput, ?string $secondInput)
     {
+        // CU4: "%" or "_" typed by the user matched every client; search for them as
+        // plain characters instead (MySQL's LIKE escape character is "\").
+        $escape = fn (?string $v) => $v === null ? null : addcslashes($v, '\\%_');
+        $firstInput = $escape($firstInput);
+        $secondInput = $escape($secondInput);
+
         return Client::where(function ($query) use ($firstInput, $secondInput) {
             if ($firstInput) {
                 $query->where(function ($subQuery) use ($firstInput) {
@@ -219,7 +236,7 @@ class ClientService
                         ->orWhere('tax_number','like','%' . $secondInput . '%');;
                 });
             }
-        })->get();
+        })->orderBy('id')->limit(self::SEARCH_LIMIT)->get();
     }
 
     public function updateBankInfo(int $client_id,string $bank_name,string $card_number,?string $account_number, ?string $iban)

@@ -96,7 +96,9 @@ abstract class UserRequest extends FormRequest
             'role.exists' => 'Ընտրված դերը գոյություն չունի։',
             'pawnshop_id.exists' => 'Ընտրված մասնաճյուղը գոյություն չունի։',
             'start_work.date' => 'Ամսաթիվը սխալ է։',
-            'password.min' => 'Գաղտնաբառը պետք է լինի առնվազն 8 նիշ։',
+            'password.min' => 'Գաղտնաբառը պետք է լինի առնվազն 10 նիշ։',
+            // The Password rule's own messages (mixed, letters, numbers, symbols) come
+            // from lang/en/validation.php, not from here.
             'max' => 'Արժեքը չափազանց երկար է։',
         ];
     }

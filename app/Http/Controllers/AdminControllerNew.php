@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\CategoryRateRequest;
 use App\Http\Requests\ChangeOwnPasswordRequest;
-use App\Http\Requests\CreateUserRequest;
 use App\Http\Requests\UpdateAdminRequest;
 use App\Http\Resources\UserResource;
 use App\Models\Category;
@@ -80,7 +79,16 @@ class AdminControllerNew extends Controller
             'must_change_password' => false,
         ])->save();
 
-        return response()->json(['message' => 'Գաղտնաբառը փոխվեց։']);
+        // CU7: the change revokes every token of this user, the one in use included;
+        // hand back a new one so this session can go on.
+        $token = auth('api')->login($user);
+
+        return response()->json([
+            'message'      => 'Գաղտնաբառը փոխվեց։',
+            'access_token' => $token,
+            'token_type'   => 'bearer',
+            'expires_in'   => auth('api')->factory()->getTTL() * 60,
+        ]);
     }
 
     /**
@@ -157,159 +165,6 @@ class AdminControllerNew extends Controller
 
         return response()->download($filePath, $file->original_name,[
             'Content-Type' => $mimeType,
-        ]);
-    }
-
-    /**
-     * @param CreateUserRequest $request
-     * @return JsonResponse
-     */
-    public function createUser(CreateUserRequest $request): JsonResponse
-    {
-        $validated = $request->validated();
-        $validated['password'] = bcrypt($validated['password']);
-        $validated['pawnshop_id'] = auth()->user()->pawnshop_id;
-
-        $user = User::create($validated);
-        $user->syncRoles([$validated['role']]);
-
-        return response()->json([
-            'message' => 'User created successfully'
-        ],201);
-
-    }
-
-    public function updateUsers(Request $request)
-    {
-        $usersInput = $request->input('users', []);
-        foreach ($usersInput as $index => $userData) {
-            if (isset($userData['role']) && is_string($userData['role'])) {
-                $usersInput[$index]['role'] = strtolower($userData['role']);
-            }
-        }
-        $request->merge(['users' => $usersInput]);
-
-        $validated  = $request->validate([
-            'users' => 'required|array',
-            'users.*.id' => 'required|integer|exists:users,id',
-            'users.*.role' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::exists('roles', 'name')->where('guard_name', 'api'),
-            ],
-            'users.*.position' => 'nullable|string|max:255',
-            'deleted_user_ids' => 'nullable|array',
-            'deleted_user_ids.*' => 'integer|exists:users,id',
-        ]);
-
-        DB::beginTransaction();
-
-        try {
-            foreach ($validated['users'] as $userData) {
-                $user = User::findOrFail($userData['id']);
-                $user->update([
-                    'role' => $userData['role'],
-                    'position' => $userData['position'],
-                ]);
-                $user->syncRoles($userData['role'] ? [$userData['role']] : []);
-            }
-
-            if (!empty($validated['deleted_user_ids'])) {
-                User::whereIn('id', $validated['deleted_user_ids'])->delete();
-            }
-            DB::commit();
-
-            return response()->json([
-                'message' => 'Users updated successfully.',
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
-
-            return response()->json([
-                'message' => 'An error occurred while updating users.',
-                'error' => $e->getMessage(),
-            ], 500);
-        }
-
-    }
-    /**
-     * Admin can update user role and position
-     * @param Request $request
-     * @param int $id
-     * @return JsonResponse
-     */
-    public function updateUser(Request $request, int $id): JsonResponse
-    {
-        $user = User::findOrFail($id);
-
-        if (is_string($request->input('role'))) {
-            $request->merge(['role' => strtolower($request->input('role'))]);
-        }
-
-        $validated = $request->validate([
-            'role' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::exists('roles', 'name')->where('guard_name', 'api'),
-            ],
-            'position' => 'nullable|string|max:255',
-        ]);
-
-        $user->update([
-            'role' => $validated['role'],
-            'position' => $validated['position'],
-        ]);
-        $user->syncRoles($validated['role'] ? [$validated['role']] : []);
-
-        return response()->json([
-            'message' => 'User updated successfully.',
-        ]);
-    }
-
-    /**
-     * @param Request $request
-     * @return JsonResponse
-     */
-    public function deleteUser(int $id): JsonResponse
-    {
-        $user = User::find($id);
-
-        if (!$user) {
-            return response()->json([
-                'message' => 'User not found.',
-            ], 404);
-        }
-        try {
-            $user->delete();
-
-            return response()->json([
-                'message' => 'User deleted successfully.',
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'An error occurred while deleting the user.',
-                'error' => $e->getMessage(),
-            ], 500);
-        }
-    }
-
-    /**
-     * Get users list
-     * @return JsonResponse
-     */
-    public function getUsers(): JsonResponse
-    {
-        $users = User::select('id','name','surname','middle_name',
-            'role','position','start_work')
-            ->orderBy('id','asc')
-            ->paginate(10);
-
-        return response()->json([
-            'message' => 'Users retrieved successfully.',
-            'users'   => $users
         ]);
     }
 

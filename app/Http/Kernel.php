@@ -53,6 +53,7 @@ class Kernel extends HttpKernel
      *  - jwt.auth (Tymon's Authenticate, which jwt-auth aliases over the entry
      *    below) and password.changed before SubstituteBindings, so a caller with
      *    no token gets 401 before any record is looked up, whatever the id;
+     *  - jwt.fresh (CU7) right after jwt.auth, so a revoked token gets 401 first;
      *  - Authorize (can:) before SubstituteBindings too, so a user without the
      *    permission gets 403 for every id. No route passes a model to can:.
      *
@@ -65,6 +66,7 @@ class Kernel extends HttpKernel
         \Illuminate\View\Middleware\ShareErrorsFromSession::class,
         \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
         \Tymon\JWTAuth\Http\Middleware\Authenticate::class,
+        \App\Http\Middleware\EnsureTokenFresh::class,
         \App\Http\Middleware\EnsurePasswordChanged::class,
         \Illuminate\Routing\Middleware\ThrottleRequests::class,
         \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
@@ -96,5 +98,7 @@ class Kernel extends HttpKernel
         'jwt.refresh' => 'Tymon\JWTAuth\Middleware\RefreshToken',
         'idempotent' => \App\Http\Middleware\EnsureIdempotency::class,
         'password.changed' => \App\Http\Middleware\EnsurePasswordChanged::class,
+        // CU7: rejects a token issued before the password last changed.
+        'jwt.fresh' => \App\Http\Middleware\EnsureTokenFresh::class,
     ];
 }

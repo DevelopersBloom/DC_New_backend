@@ -55,8 +55,15 @@ class UserService
         ];
     }
 
-    public function create(array $data): User
+    public function create(array $data, User $actor): User
     {
+        // CU1: a non-admin with create_user could create an admin, as update() forbids.
+        if ($data['role'] === self::ADMIN_ROLE && !$actor->hasRole(self::ADMIN_ROLE)) {
+            throw ValidationException::withMessages([
+                'role' => 'Միայն ադմինը կարող է նշանակել ադմին դեր։',
+            ]);
+        }
+
         return DB::transaction(function () use ($data) {
             $role = $data['role'];
             unset($data['role']);

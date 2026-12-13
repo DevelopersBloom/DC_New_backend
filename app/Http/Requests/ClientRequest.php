@@ -187,7 +187,7 @@ class ClientRequest extends FormRequest
                 'passport_series' => ['required', 'string', 'max:50'],
                 'passport_validity' => ['required', 'date'],
                 'passport_issued' => ['required', 'string', 'max:255'],
-                'date_of_birth' => ['required', 'date'],
+                'date_of_birth' => ['required', 'date', 'before_or_equal:today'],
                 'residency_status' => ['required', 'in:resident,non_resident'],
                 'residency_country' => ['nullable', 'string', 'max:255'],
             ]);
@@ -210,6 +210,8 @@ class ClientRequest extends FormRequest
     public function messages(): array
     {
         return [
+            // CU9
+            'date_of_birth.before_or_equal' => 'Ծննդյան ամսաթիվը չի կարող լինել ապագայում։',
             'gender.required' => 'Սեռը պարտադիր է։',
             'gender.in' => 'Սեռը պետք է լինի MALE կամ FEMALE։',
             'document_type.required' => 'Փաստաթղթի տեսակը պարտադիր է։',

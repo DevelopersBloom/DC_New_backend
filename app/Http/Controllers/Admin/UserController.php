@@ -46,7 +46,7 @@ class UserController extends Controller
 
     public function store(StoreUserRequest $request): JsonResponse
     {
-        $user = $this->userService->create($request->validated());
+        $user = $this->userService->create($request->validated(), $request->user());
 
         return response()->json([
             'message' => 'Օգտատերը ստեղծվեց։',

@@ -75,7 +75,7 @@ class UpdateClientRequest extends FormRequest
                 'passport_series' => ['nullable','string','max:50'],
                 'passport_validity' => ['nullable','date'],
                 'passport_issued' => ['nullable','string','max:255'],
-                'date_of_birth' => ['nullable','date'],
+                'date_of_birth' => ['nullable','date','before_or_equal:today'],
             ];
 
             return array_merge($common, $legal);
@@ -97,7 +97,7 @@ class UpdateClientRequest extends FormRequest
 
             'passport_validity' => ['nullable','date'],
             'passport_issued' => ['nullable','string','max:255'],
-            'date_of_birth' => ['nullable','date'],
+            'date_of_birth' => ['nullable','date','before_or_equal:today'],
 
             'company_name' => ['nullable','string','max:255'],
             'legal_form' => ['nullable','string','max:50'],
@@ -115,6 +115,8 @@ class UpdateClientRequest extends FormRequest
     public function messages(): array
     {
         return [
+            // CU9
+            'date_of_birth.before_or_equal' => 'Ծննդյան ամսաթիվը չի կարող լինել ապագայում։',
             'type.in' => 'Տեսակը պետք է լինի individual կամ legal։',
             'passport_series.unique' => 'Այս անձնագրի սերիայով ֆիզիկական հաճախորդ արդեն գոյություն ունի։',
             'company_name.unique' => 'Այս անվանումով իրավաբանական հաճախորդ արդեն գոյություն ունի։',

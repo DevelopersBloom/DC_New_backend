@@ -52,13 +52,13 @@ Route::group(['prefix' => 'auth'], function () {
     // RS2: no public register — users are created by an admin (POST admin/users).
     Route::post('login', [LoginController::class, 'login']);
 
-    Route::group(['middleware' => 'auth:api'], function () {
+    Route::group(['middleware' => ['auth:api', 'jwt.fresh']], function () {
         Route::get('get-user', [LoginController::class, 'getUser']);
         Route::post('logout', [LoginController::class, 'logout']);
         Route::post('refresh', [LoginController::class, 'refresh']);
     });
 });
-Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
+Route::group(['middleware' => ['jwt.auth', 'jwt.fresh', 'password.changed']], function () {
 //    Route::group(['middleware' => 'admin','prefix' => 'admin'], function () {
     Route::group(['prefix' => 'admin'], function () {
 
@@ -80,12 +80,8 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->whereNumber('user')->middleware('can:delete_user');
         Route::post('/users/{id}/restore', [AdminUserController::class, 'restore'])->whereNumber('id')->middleware('can:delete_user');
 
-        // legacy user endpoints — remove once the new frontend is deployed
-        Route::get('/get-users', [AdminControllerNew::class, 'getUsers'])->middleware('can:view_users');
-        Route::post('/create-user', [AdminControllerNew::class, 'createUser'])->middleware('can:create_user');
-        Route::put('/update-user/{id}', [AdminControllerNew::class, 'updateUser'])->middleware('can:update_user');
-        Route::post('/update-users', [AdminControllerNew::class, 'updateUsers'])->middleware('can:update_user');
-        Route::delete('/delete-user/{id}', [AdminControllerNew::class, 'deleteUser'])->middleware('can:delete_user');
+        // CU2: the legacy get-users / create-user / update-user / update-users / delete-user
+        // routes are removed; they skipped the role and last-admin checks of admin/users.
 
         // roles + role_has_permissions (admin middleware; Gate allows admin for page abilities)
         Route::get('/role-has-permissions', [RolePermissionController::class, 'index'])
@@ -216,19 +212,19 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::get('/files', [FileController::class, 'index'])->middleware('can:view_files');
         Route::post('/upload-file', [FileController::class, 'upload'])->middleware('can:upload_file');
         Route::get('/files/{id}/download', [FileController::class, 'download'])->middleware('can:download_file');
-        Route::delete('/files/{id}', [FileController::class, 'destroy']);
+        Route::delete('/files/{id}', [FileController::class, 'destroy'])->middleware('can:delete_file');
 
-        Route::post('/bank-provision/run', [BankProvisionController::class, 'run']);
-        Route::post('/clients/correct-reserve', [ClientControllerNew::class, 'correctClientReserve']);
-        Route::post('/clients/correct-all-reserves', [ClientControllerNew::class, 'correctAllClientReserves']);
+        Route::post('/bank-provision/run', [BankProvisionController::class, 'run'])->middleware('can:run_reserve_recalculation');
+        Route::post('/clients/correct-reserve', [ClientControllerNew::class, 'correctClientReserve'])->middleware('can:classify_client');
+        Route::post('/clients/correct-all-reserves', [ClientControllerNew::class, 'correctAllClientReserves'])->middleware('can:run_reserve_recalculation');
         Route::get('/journal-vs-transaction-mismatch', [DocumentJournalController::class, 'journalVsTransactionMismatch'])->middleware('can:view_document_journals');
         Route::get('/inner/tx-vs-journal-diff', [DocumentJournalController::class, 'txVsJournalDiff'])->middleware('can:view_document_journals');
         Route::get('/inner/tx-dj-diff-ids', [DocumentJournalController::class, 'txDjDiffIds'])->middleware('can:view_document_journals');
 
     });
     Route::post('set-pawnshop', [AdminController::class, 'setPawnshop']);
-    Route::get('/clients/search-partner', [ClientControllerNew::class, 'searchPartner']);
-    Route::get('/clients/search', [ClientControllerNew::class, 'search']);
+    Route::get('/clients/search-partner', [ClientControllerNew::class, 'searchPartner'])->middleware('can:view_clients');
+    Route::get('/clients/search', [ClientControllerNew::class, 'search'])->middleware('can:view_clients');
 
     Route::get('/users/get-fullname',[UserController::class, 'getClientsFullName']);
 
@@ -337,7 +333,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
     Route::post('/credit-registry/get-response', [CreditRegistryController::class, 'getResponse']);
     Route::post('/upload-file', [FileController::class, 'upload'])->middleware('can:upload_file');
     Route::get('/files/{id}/download', [FileController::class, 'download'])->middleware('can:download_file');
-    Route::delete('/files/{id}', [FileController::class, 'destroy']);
+    Route::delete('/files/{id}', [FileController::class, 'destroy'])->middleware('can:delete_file');
 
     Route::prefix('tasks')->group(function () {
         Route::get('/', [TaskController::class, 'index']);

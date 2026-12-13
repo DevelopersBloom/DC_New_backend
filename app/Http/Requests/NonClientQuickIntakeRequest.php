@@ -95,7 +95,7 @@ class NonClientQuickIntakeRequest extends FormRequest
             'passport_series' => ['nullable', 'string', 'max:50'],
             'passport_validity' => ['nullable', 'date'],
             'passport_issued' => ['nullable', 'string', 'max:255'],
-            'date_of_birth' => ['nullable', 'date'],
+            'date_of_birth' => ['nullable', 'date', 'before_or_equal:today'],
             'residency_status' => ['nullable', 'in:resident,non_resident'],
             'residency_country' => ['nullable', 'string', 'max:255'],
         ]);
@@ -104,6 +104,8 @@ class NonClientQuickIntakeRequest extends FormRequest
     public function messages(): array
     {
         return [
+            // CU9
+            'date_of_birth.before_or_equal' => 'Ծննդյան ամսաթիվը չի կարող լինել ապագայում։',
             'name.required' => 'Անունը պարտադիր է։',
             'surname.required' => 'Ազգանունը պարտադիր է։',
             'phone.required' => 'Հեռախոսահամարը պարտադիր է։',

@@ -101,15 +101,10 @@ class Client extends Model
                 ]);
             }
         });
-        static::updated(function ($client) {
-            $pawnshopId = auth()->user()->pawnshop_id ?? 1;
-            if ($pawnshopId) {
-                ClientPawnshop::firstOrCreate([
-                    'client_id' => $client->id,
-                    'pawnshop_id' => $pawnshopId,
-                ]);
-            }
-        });
+        // CU3 (owner: clients are shared by all branches): no link on every update.
+        // Any save — the nightly classification job included, with no user, so
+        // `?? 1` — linked the client to a branch. A branch is linked when it creates
+        // the client (above) or edits it by hand (ClientControllerNew::updateClientData).
     }
 
     public function pawnshopClients(): HasMany
