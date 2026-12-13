@@ -9,19 +9,6 @@ use Illuminate\Support\Facades\Log;
 class LoginController extends Controller
 {
 
-    public function register(Request $request)
-    {
-        $user = User::create([
-            'name' => $request->input('name'),
-            'email' => $request->input('email'),
-            'password' => bcrypt($request->input('password')),
-        ]);
-
-        $token = auth('api')->login($user);
-
-        return $this->respondWithToken($token);
-    }
-
     public function login(Request $request)
     {
         $credentials = $request->only('email', 'password');

@@ -41,6 +41,11 @@ class LoanNdmController extends Controller
     {
         $this->loanNdmInterestService = $loanNdmInterestService;
         $this->activity = $activity;
+
+        // RS5 / NDM7: the loan-ndms resource was open to any logged-in user. The other
+        // routes of this controller carry their own can: in routes/api.php.
+        $this->middleware('can:view_loan_by_journal')->only(['index', 'show']);
+        $this->middleware('can:create_loan_ndm')->only(['store', 'update', 'destroy']);
     }
 
     public function index(): JsonResponse

@@ -263,6 +263,8 @@ DealController extends Controller
 
     public function addCashbox(Request $request)
     {
+        $this->validateCashOrder($request);
+
         [$date, $blocked] = $this->operationDate($request);
         if ($blocked) {
             return $blocked;
@@ -349,6 +351,10 @@ DealController extends Controller
 
     public function addCostNDM(Request $request)
     {
+        $this->validateCashOrder($request, [
+            'type' => 'nullable|in:in,out',
+        ]);
+
         $name = $request->name;
         $amount = $request->amount;
         $receiver = $request->receiver;
@@ -369,6 +375,10 @@ DealController extends Controller
 
     public function makeExpense(Request $request)
     {
+        $this->validateCashOrder($request, [
+            'client_id' => 'nullable|integer|exists:clients,id',
+        ]);
+
         [$date, $blocked] = $this->operationDate($request);
         if ($blocked) {
             return $blocked;
@@ -393,6 +403,27 @@ DealController extends Controller
             // The order's id (the frontend downloads it), not the legacy `order` code.
             'order_id' => $orderId
         ]);
+    }
+
+    /**
+     * RS6: add-cost, make-expense and add-cash-box took every field unchecked, so an
+     * empty body made a cash order with no amount, and a negative or text amount went
+     * through. The amount may carry thousands commas ("1,000"), as addCashbox() strips
+     * them, so it is checked with the commas removed.
+     */
+    private function validateCashOrder(Request $request, array $extra = []): void
+    {
+        $amount = $request->input('amount');
+        if (is_string($amount)) {
+            $request->merge(['amount' => str_replace(',', '', $amount)]);
+        }
+
+        // Only the amount (and type / client_id) is checked: cash and the text fields
+        // keep today's loose reading, so a frontend that sends cash as "true" or a
+        // numeric receiver is not broken.
+        $request->validate(array_merge([
+            'amount' => 'required|numeric|gt:0',
+        ], $extra));
     }
 
     private function createCashboxOrder($name,$amount, $type, $receiver,$purpose,$cash, string $date)

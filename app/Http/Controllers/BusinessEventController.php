@@ -8,6 +8,13 @@ use Illuminate\Http\Request;
 
 class BusinessEventController extends Controller
 {
+    // RS5: any logged-in user could read, change and delete business events.
+    public function __construct()
+    {
+        $this->middleware('can:view_chart_of_accounts')->only(['index', 'show']);
+        $this->middleware('can:manage_posting_rules')->only(['store', 'update', 'destroy']);
+    }
+
     /**
      * Display a listing of the business events.
      */

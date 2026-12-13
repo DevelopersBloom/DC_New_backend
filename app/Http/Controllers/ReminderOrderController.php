@@ -14,9 +14,17 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
-class ReminderOrderController
+class ReminderOrderController extends Controller
 {
     use CalculationTrait;
+
+    // RS5: any logged-in user could list, create, change and delete reminder orders.
+    public function __construct()
+    {
+        $this->middleware('can:view_reminder_orders')->only(['index', 'show']);
+        $this->middleware('can:create_reminder_order')->only(['store', 'update', 'destroy']);
+    }
+
     public function index(Request $request)
     {
         $query = ReminderOrder::with([

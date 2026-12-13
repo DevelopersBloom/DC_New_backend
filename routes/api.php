@@ -49,7 +49,7 @@ use App\Http\Controllers\Admin\UserController as AdminUserController;
 */
 
 Route::group(['prefix' => 'auth'], function () {
-    Route::post('register', [LoginController::class, 'register']);
+    // RS2: no public register — users are created by an admin (POST admin/users).
     Route::post('login', [LoginController::class, 'login']);
 
     Route::group(['middleware' => 'auth:api'], function () {
@@ -150,10 +150,10 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
             Route::get('/v03',  [ReportController::class, 'getV03Report'])->middleware('can:view_v03_report');
             Route::get('/v06',  [ReportController::class, 'getV06Report'])->middleware('can:view_v06_report');
             Route::get('/v07',  [ReportController::class, 'getV07Report'])->middleware('can:view_v07_report');
-            Route::get('/v09',  [ReportController::class, 'getV09Report']);
+            Route::get('/v09',  [ReportController::class, 'getV09Report'])->middleware('can:view_v09_report');
             Route::get('/v13', [ReportController::class, 'getV13Report'])->middleware('can:view_v13_report');
             Route::get('/v17',[ReportController::class,'getV17Report'])->middleware('can:view_v17_report');
-            Route::get('/v20',[ReportController::class,'getV20Report']);
+            Route::get('/v20',[ReportController::class,'getV20Report'])->middleware('can:view_v20_report');
         });
         Route::get('/transactions/reports/export', \App\Http\Controllers\ReportV01Controller::class)->middleware('can:view_v01_report');
 //        Route::get('/transactions/reports/export', [ReportController::class, 'getFirstReport']);
@@ -169,8 +169,8 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         });
 
         Route::get('/contracts', [AdminControllerNew::class, 'getContracts'])->middleware('can:admin_view_contracts');
-        Route::get('/debug/client-overdue/{id}', [AdminControllerNew::class, 'debugClientOverdue'])->whereNumber('id');
-        Route::get('/export-acra-report',[AcraController::class,'downloadAcraReport']);
+        // RS4: debug/client-overdue removed (developer tool, open to any logged-in user).
+        Route::get('/export-acra-report',[AcraController::class,'downloadAcraReport'])->middleware('can:export_acra_report');
         Route::get('/logs', [ActivityLogController::class,'getLogs'])->middleware('can:view_logs');
 
         Route::get('/accounts/balances', [ChartOfAccountController::class, 'accountBalances'])->middleware('can:view_account_balances');
@@ -211,7 +211,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::delete('/journal/{journal}', [DocumentJournalController::class, 'destroy'])->middleware('can:delete_document_journal');
         Route::put('/journal/{journal}', [DocumentJournalController::class, 'update'])->middleware('can:update_document_journal');
 
-        Route::get('/transactions/reports', [\App\Http\Controllers\ReportV01Controller::class])->middleware('can:view_v01_report');
+        // RS8: GET transactions/reports removed: its action had no method, so every call (even with no token) was a 500. The V01 report is GET transactions/reports/export.
 
         Route::get('/files', [FileController::class, 'index'])->middleware('can:view_files');
         Route::post('/upload-file', [FileController::class, 'upload'])->middleware('can:upload_file');
@@ -221,9 +221,9 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::post('/bank-provision/run', [BankProvisionController::class, 'run']);
         Route::post('/clients/correct-reserve', [ClientControllerNew::class, 'correctClientReserve']);
         Route::post('/clients/correct-all-reserves', [ClientControllerNew::class, 'correctAllClientReserves']);
-        Route::get('/journal-vs-transaction-mismatch', [DocumentJournalController::class, 'journalVsTransactionMismatch']);
-        Route::get('/inner/tx-vs-journal-diff', [DocumentJournalController::class, 'txVsJournalDiff']);
-        Route::get('/inner/tx-dj-diff-ids', [DocumentJournalController::class, 'txDjDiffIds']);
+        Route::get('/journal-vs-transaction-mismatch', [DocumentJournalController::class, 'journalVsTransactionMismatch'])->middleware('can:view_document_journals');
+        Route::get('/inner/tx-vs-journal-diff', [DocumentJournalController::class, 'txVsJournalDiff'])->middleware('can:view_document_journals');
+        Route::get('/inner/tx-dj-diff-ids', [DocumentJournalController::class, 'txDjDiffIds'])->middleware('can:view_document_journals');
 
     });
     Route::post('set-pawnshop', [AdminController::class, 'setPawnshop']);
@@ -236,7 +236,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::put('/{id}/update', [ClientControllerNew::class, 'updateClientData'])->middleware('can:update_client');
         Route::put('/{id}/fico-score', [ClientControllerNew::class, 'updateFicoScore'])->whereNumber('id')->middleware('can:update_client');
         Route::get('/', [ClientControllerNew::class, 'index'])->middleware('can:view_clients');
-        Route::get('/upcoming-birthdays', [ClientControllerNew::class, 'getUpcomingBirthdays']);
+        Route::get('/upcoming-birthdays', [ClientControllerNew::class, 'getUpcomingBirthdays'])->middleware('can:view_clients');
         Route::get('/{id}',[ClientControllerNew::class,'show'])->middleware('can:view_clients');
         Route::post('/store-client', [ClientControllerNew::class, 'storeClient'])->middleware('can:create_client');
         Route::post('/store-non-client', [ClientControllerNew::class, 'storeNonClient'])->middleware('can:create_client');
@@ -284,7 +284,7 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
         Route::get('/calc-export', [ContractControllerNew::class, 'exportContractsCalc'])->middleware('can:export_contracts');
         Route::post('/confirm-interest', [ContractControllerNew::class, 'confirmCalculatedInterest'])->middleware('can:confirm_calculated_interest');
         Route::get('/download/{id}', [FileController::class, 'downloadContract'])->middleware('can:download_contract_file');
-        Route::get('/download-schedule/{id}', [FileController::class, 'downloadSchedule']);
+        Route::get('/download-schedule/{id}', [FileController::class, 'downloadSchedule'])->middleware('can:download_contract_file');
         Route::get('/download-credit-statement/{id}', [FileController::class, 'downloadCreditStatement'])->middleware('can:download_contract_file');
         Route::get('/download-individual/{id}', [FileController::class, 'downloadIndividualSheet'])->middleware('can:download_contract_file');
         Route::get('/download-main/{id}', [FileController::class, 'downloadContractDoc'])->middleware('can:download_contract_file');
@@ -385,8 +385,8 @@ Route::group(['middleware' => ['jwt.auth', 'password.changed']], function () {
     Route::post('/add-cost', [DealController::class, 'addCostNDM'])->middleware('can:create_loan_ndm');
     Route::post('/make-expense', [DealController::class, 'makeExpense'])->middleware('can:create_expense');
     Route::post('/add-cash-box', [DealController::class, 'addCashBox'])->middleware('can:add_funds');
-    Route::post('/download-monthly-export', [ExcelController::class, 'downloadMonthlyExport']);
-    Route::post('/download-quarter-export', [ExcelController::class, 'downloadQuarterExport']);
+    Route::post('/download-monthly-export', [ExcelController::class, 'downloadMonthlyExport'])->middleware('can:export_monthly_reports');
+    Route::post('/download-quarter-export', [ExcelController::class, 'downloadQuarterExport'])->middleware('can:export_monthly_reports');
 
     Route::prefix('notifications')->group(function () {
         Route::get('/', [\App\Http\Controllers\NotificationController::class, 'index']);

@@ -9,6 +9,13 @@ use Illuminate\Http\Request;
 
 class PostingRuleController extends Controller
 {
+    // RS5: any logged-in user could read, change and delete posting rules.
+    public function __construct()
+    {
+        $this->middleware('can:view_chart_of_accounts')->only(['index', 'show']);
+        $this->middleware('can:manage_posting_rules')->only(['store', 'update', 'destroy']);
+    }
+
     public function index(): JsonResponse
     {
         $rules = PostingRule::select('id','business_event_filter','debit_account_id','credit_account_id','debit_partner','credit_partner')

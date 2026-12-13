@@ -49,6 +49,31 @@ class Kernel extends HttpKernel
     ];
 
     /**
+     * Laravel's default order, plus (RS9):
+     *  - jwt.auth (Tymon's Authenticate, which jwt-auth aliases over the entry
+     *    below) and password.changed before SubstituteBindings, so a caller with
+     *    no token gets 401 before any record is looked up, whatever the id;
+     *  - Authorize (can:) before SubstituteBindings too, so a user without the
+     *    permission gets 403 for every id. No route passes a model to can:.
+     *
+     * @var string[]
+     */
+    protected $middlewarePriority = [
+        \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        \Tymon\JWTAuth\Http\Middleware\Authenticate::class,
+        \App\Http\Middleware\EnsurePasswordChanged::class,
+        \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+        \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+        \Illuminate\Auth\Middleware\Authorize::class,
+        \Illuminate\Routing\Middleware\SubstituteBindings::class,
+    ];
+
+    /**
      * The application's route middleware.
      *
      * These middleware may be assigned to groups or used individually.
