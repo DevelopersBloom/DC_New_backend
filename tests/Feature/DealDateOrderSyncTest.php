@@ -15,7 +15,7 @@ use Tests\TestCase;
  * Expense / top-up dates and Deals page edits keep the deal and its order on the same
  * date, and order numbers in date order within their series (IN, OUT, T-IN, T-OUT):
  * an order dated earlier goes in after the last order of its date and later numbers
- * move up. Payment deals keep the deals-table-only edit. Runs in a rolled-back
+ * move up. A payment deal's own row is edited alone and its order follows it. Runs in a rolled-back
  * transaction.
  */
 class DealDateOrderSyncTest extends TestCase
@@ -209,33 +209,83 @@ class DealDateOrderSyncTest extends TestCase
         $this->assertSame($this->day(1), substr((string) $a->fresh()->date, 0, 10));
     }
 
-    public function test_payment_deal_edit_stays_deals_table_only(): void
+    private function paymentDeal(float $dealAmount, float $orderAmount, bool $cash = true, string $filter = 'payment'): array
     {
+        $series = $cash ? 'IN' : 'T-IN';
+        $seq = $cash ? 122 : 413;
+        DB::table('document_sequences')->where('series', $series)->update(['last_value' => $seq]);
         $order = Order::create([
-            'type' => 'in', 'title' => 't', 'pawnshop_id' => 1, 'amount' => 5000, 'date' => $this->day(3),
-            'purpose' => 'Հերթական վճարում', 'cash' => true, 'num' => 'IN-00122', 'num_series' => 'IN', 'num_seq' => 122,
+            'type' => 'in', 'title' => 't', 'pawnshop_id' => 1, 'amount' => $orderAmount, 'date' => $this->day(3),
+            'purpose' => 'Հերթական վճարում', 'cash' => $cash, 'order' => $cash ? '900' : 'Ա900',
+            'num' => $series . '-00' . $seq, 'num_series' => $series, 'num_seq' => $seq,
         ]);
         $deal = Deal::create([
-            'type' => 'in', 'amount' => 5000, 'interest_amount' => 1000, 'cash' => true, 'date' => $this->day(3),
-            'order_id' => $order->id, 'pawnshop_id' => 1, 'filter_type' => 'payment', 'purpose' => 'Հերթական վճարում',
+            'type' => 'in', 'amount' => $dealAmount, 'interest_amount' => 1000, 'cash' => $cash, 'date' => $this->day(3),
+            'order_id' => $order->id, 'pawnshop_id' => 1, 'filter_type' => $filter, 'purpose' => 'Հերթական վճարում',
         ]);
 
-        $this->editDeal($deal, ['date' => $this->day(5)])->assertOk()->assertJson(['synced_deal_ids' => []]);
-
-        $this->assertSame($this->day(5), substr((string) $deal->fresh()->date, 0, 10));
-        $this->assertSame($this->day(3), substr((string) $order->fresh()->date, 0, 10), 'payment orders are not touched');
+        return [$deal, $order];
     }
 
-    public function test_an_order_shared_by_two_deals_is_left_alone(): void
+    public function test_payment_deal_edit_moves_its_order_with_it(): void
+    {
+        [$deal, $order] = $this->paymentDeal(5000, 5000);
+
+        $this->editDeal($deal, ['date' => $this->day(5), 'amount' => 6200])->assertOk()
+            ->assertJson(['synced_deal_ids' => [], 'order_not_synced_deal_ids' => []]);
+
+        $deal->refresh();
+        $order->refresh();
+        $this->assertSame($this->day(5), substr((string) $deal->date, 0, 10));
+        $this->assertSame($this->day(5), substr((string) $order->date, 0, 10));
+        $this->assertEquals(6200, (float) $order->amount);
+        $this->assertSame(1000.0, (float) $deal->interest_amount, 'the payment split is left as sent');
+    }
+
+    public function test_payment_deal_cash_to_bank_moves_the_order_to_the_bank_series(): void
+    {
+        [$deal, $order] = $this->paymentDeal(5000, 5000);
+
+        $this->editDeal($deal, ['cash' => false])->assertOk();
+
+        $order->refresh();
+        $this->assertFalse((bool) $order->cash);
+        $this->assertSame('T-IN', $order->num_series);
+        $this->assertStringStartsWith('T-IN-', $order->num);
+        $this->assertStringStartsWith('Ա', (string) $order->order, 'the old-style number moves to the bank counter too');
+        $this->assertStringContainsString($order->num, $this->docText($order->id));
+    }
+
+    public function test_full_payment_order_keeps_its_difference_from_the_deal(): void
+    {
+        // A full payment order printed 1 dram under its deal (rounding / one-time fee refund).
+        [$deal, $order] = $this->paymentDeal(63253, 63252, true, 'full_payment');
+
+        $this->editDeal($deal, ['amount' => 63300])->assertOk();
+
+        $this->assertEquals(63299, (float) $order->fresh()->amount);
+    }
+
+    public function test_an_order_shared_by_two_deals_is_left_alone_and_reported(): void
     {
         $a = $this->expense($this->day(2));
         $deal = $this->dealOf($a);
         Deal::create(['type' => 'cost_out', 'amount' => 1, 'cash' => true, 'date' => $this->day(2), 'order_id' => $a->id, 'pawnshop_id' => 1, 'filter_type' => 'expense']);
 
-        $this->editDeal($deal, ['date' => $this->day(1), 'amount' => 777])->assertOk();
+        $this->editDeal($deal, ['date' => $this->day(1), 'amount' => 777])->assertOk()
+            ->assertJson(['order_not_synced_deal_ids' => [$deal->id]]);
 
         $this->assertSame($this->day(1), substr((string) $deal->fresh()->date, 0, 10));
         $this->assertSame($this->day(2), substr((string) $a->fresh()->date, 0, 10));
         $this->assertEquals(1000, (float) $a->fresh()->amount);
+    }
+
+    public function test_shared_order_is_not_reported_when_the_edit_does_not_touch_it(): void
+    {
+        $a = $this->expense($this->day(2));
+        $deal = $this->dealOf($a);
+        Deal::create(['type' => 'cost_out', 'amount' => 1, 'cash' => true, 'date' => $this->day(2), 'order_id' => $a->id, 'pawnshop_id' => 1, 'filter_type' => 'expense']);
+
+        $this->editDeal($deal, [])->assertOk()->assertJson(['order_not_synced_deal_ids' => []]);
     }
 }

@@ -667,7 +667,8 @@ class AdminControllerNew extends Controller
             return $this->updateDealsWithScopes($validated, $dealsTableOnlyUpdate, $dealUpdateService);
         }
 
-        // Deals page: payments stay deals-table-only, as before. Every other deal
+        // Deals page: a payment's own row is edited alone, as before (its date drives
+        // schedules and interest), and its order follows it. Every other deal
         // (expense, top-up, NDM, disbursement…) carries its order, history, journal and
         // transactions along, and its new date follows the payment-date rules.
         foreach ($validated['deals'] as $dealData) {
@@ -682,13 +683,22 @@ class AdminControllerNew extends Controller
         }
 
         $synced = [];
-        DB::transaction(function () use ($validated, $dealsById, $dealsTableOnlyUpdate, $dealUpdateService, &$synced) {
+        $orderLeftAlone = [];
+        DB::transaction(function () use ($validated, $dealsById, $dealsTableOnlyUpdate, $dealUpdateService, &$synced, &$orderLeftAlone) {
             foreach ($validated['deals'] as $dealData) {
-                if (DealUpdateService::isPaymentDeal($dealsById[$dealData['id']])) {
+                $deal = $dealsById[$dealData['id']];
+                if (DealUpdateService::isPaymentDeal($deal)) {
+                    // The payment itself stays a deals-table edit; its order follows it.
+                    $oldAmount = (float) ($deal->amount ?? 0);
                     $dealsTableOnlyUpdate->updateOne($dealData);
+                    if (!$dealUpdateService->syncPaymentDealOrder($deal->fresh(), $oldAmount)) {
+                        $orderLeftAlone[] = (int) $deal->id;
+                    }
                     continue;
                 }
-                $dealUpdateService->updateOne($dealData, DealUpdateService::NON_PAYMENT_SCOPES);
+                if (!$dealUpdateService->updateOne($dealData, DealUpdateService::NON_PAYMENT_SCOPES)) {
+                    $orderLeftAlone[] = (int) $dealData['id'];
+                }
                 $synced[] = (int) $dealData['id'];
             }
         });
@@ -698,6 +708,8 @@ class AdminControllerNew extends Controller
             'mode' => 'by_deal_type',
             'synced_deal_ids' => $synced,
             'scopes_applied' => array_keys(DealUpdateService::NON_PAYMENT_SCOPES),
+            // Deals whose order other deals share too: the order was not changed.
+            'order_not_synced_deal_ids' => $orderLeftAlone,
         ]);
     }
 
