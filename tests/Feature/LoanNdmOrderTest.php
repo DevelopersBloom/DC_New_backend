@@ -18,7 +18,7 @@ use Tests\TestCase;
 /**
  * NDM attraction and repayment cash movements get a numbered order (Մուտքի / Ելքի
  * օրդեր) dated on the operation day, so the cashier can download it. Earlier NDM
- * deals are left as they were (no back-fill). Runs in a rolled-back transaction.
+ * deals get theirs from ndm:backfill-orders. Runs in a rolled-back transaction.
  */
 class LoanNdmOrderTest extends TestCase
 {
@@ -338,5 +338,105 @@ class LoanNdmOrderTest extends TestCase
 
         $this->assertSame('2026-11-20', (string) Order::where('num', 'IN-00122')->whereNotNull('num_series')->value('date'));
         $this->assertSame('2026-11-21', (string) Order::where('num', 'IN-00123')->whereNotNull('num_series')->value('date'));
+    }
+
+    /** An NDM deal from before NDM orders: no order; its journal row linked or not. */
+    private function oldNdmDeal(string $type, string $purpose, float $amount, bool $cash, string $date, bool $linked): array
+    {
+        $deal = Deal::create([
+            'type' => $type, 'amount' => $amount, 'cash' => $cash, 'date' => $date, 'pawnshop_id' => 1,
+            'purpose' => $purpose, 'filter_type' => Deal::NDM_DEAL, 'created_by' => 1,
+        ]);
+        $attraction = $purpose === DocumentJournal::LOAN_ATTRACTION;
+        $row = DocumentJournal::create([
+            'date' => $date, 'document_type' => $purpose, 'currency_id' => 1, 'amount_amd' => $amount,
+            'cash' => $cash, 'deal_id' => $linked ? $deal->id : null,
+            'journalable_type' => $attraction ? DocumentJournal::class : LoanNdm::class,
+            'journalable_id' => $attraction ? $this->baseJournal->id : $this->loan->id,
+        ]);
+
+        return [$deal, $row];
+    }
+
+    public function test_backfill_dry_run_changes_nothing(): void
+    {
+        [$deal] = $this->oldNdmDeal('in', DocumentJournal::LOAN_ATTRACTION, 400000, false, '2026-07-24', true);
+        $orders = Order::withTrashed()->count();
+
+        $this->artisan('ndm:backfill-orders')->assertExitCode(0);
+
+        $this->assertNull($deal->fresh()->order_id);
+        $this->assertSame($orders, Order::withTrashed()->count());
+    }
+
+    public function test_backfill_gives_old_ndm_deals_a_printable_order_without_renumbering(): void
+    {
+        // An order already issued, dated after the old deals: it must keep its number.
+        $issued = app(\App\Services\DocumentNumberService::class)->createOrder([
+            'type' => 'in', 'title' => 't', 'pawnshop_id' => 1, 'amount' => 1, 'date' => '2026-12-01',
+            'purpose' => 't', 'cash' => false,
+        ]);
+        $this->assertSame('T-IN-00413', $issued->num);
+
+        [$attraction] = $this->oldNdmDeal('in', DocumentJournal::LOAN_ATTRACTION, 400000, false, '2026-07-24', true);
+        [$repay, $unlinkedRow] = $this->oldNdmDeal('cost_out', 'Վարկի մարում', 300000.5, true, '2026-08-24', false);
+
+        $this->artisan('ndm:backfill-orders', ['--execute' => true])->assertExitCode(0);
+
+        $this->assertSame('T-IN-00413', $issued->fresh()->num);
+
+        $in = Order::findOrFail($attraction->fresh()->order_id);
+        $this->assertSame('in', $in->type);
+        $this->assertFalse((bool) $in->cash);
+        $this->assertSame('T-IN', $in->num_series);
+        $this->assertSame('2026-07-24', (string) $in->date);
+        $this->assertEquals(400000, (float) $in->amount);
+        $this->assertSame($this->lender->id, (int) $in->client_id);
+        $this->assertSame(Order::NDM_FILTER, $in->filter);
+
+        $out = Order::findOrFail($repay->fresh()->order_id);
+        $this->assertSame('cost_out', $out->type);
+        $this->assertSame('OUT', $out->num_series);
+        $this->assertSame($repay->id, (int) $unlinkedRow->fresh()->deal_id, 'the matched journal row is linked to its deal');
+
+        foreach ([$in, $out] as $order) {
+            $text = $this->docText($order->id);
+            $this->assertStringContainsString($order->num, $text);
+            $this->assertStringContainsString('Լենդեր ՍՊԸ', $text);
+            $this->assertStringContainsString('DM-TEST-0001', $text);
+            $this->assertStringNotContainsString('${', $text);
+        }
+        $this->assertStringContainsString('ՀՀ դրամ հիսուն լումա', $this->docText($out->id));
+
+        // Run twice: nothing left to do.
+        $orders = Order::withTrashed()->count();
+        $this->artisan('ndm:backfill-orders', ['--execute' => true])->assertExitCode(0);
+        $this->assertSame($orders, Order::withTrashed()->count());
+    }
+
+    public function test_backfill_at_date_puts_the_order_in_date_order(): void
+    {
+        $numbers = app(\App\Services\DocumentNumberService::class);
+        $issued = $numbers->createOrder([
+            'type' => 'in', 'title' => 't', 'pawnshop_id' => 1, 'amount' => 1, 'date' => '2026-12-01',
+            'purpose' => 't', 'cash' => false,
+        ]);
+        [$attraction] = $this->oldNdmDeal('in', DocumentJournal::LOAN_ATTRACTION, 400000, false, '2026-11-30', true);
+
+        $this->artisan('ndm:backfill-orders', ['--execute' => true, '--at-date' => true])->assertExitCode(0);
+
+        $in = Order::findOrFail($attraction->fresh()->order_id);
+        $this->assertLessThan((int) $issued->fresh()->num_seq, (int) $in->num_seq);
+    }
+
+    public function test_attach_returns_the_order_id(): void
+    {
+        $response = $this->postJson('/api/admin/loan-ndm/attach', [
+            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-20',
+            'amount' => 1000, 'cash' => true, 'account_id' => 23,
+        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+
+        $order = Order::findOrFail($response->json('order_id'));
+        $this->assertSame(DocumentJournal::LOAN_ATTRACTION, $order->purpose);
     }
 }

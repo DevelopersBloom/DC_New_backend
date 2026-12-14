@@ -461,6 +461,8 @@ class LoanNdmController extends Controller
 
                 return response()->json([
                     'message'     => 'Վարկի ներգրավումը հաջողությամբ ստեղծվեց',
+                    // So the client can offer the order for download right away.
+                    'order_id'    => $order->id,
                 ], 201);
             });
 
