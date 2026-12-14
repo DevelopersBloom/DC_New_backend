@@ -26,7 +26,7 @@ trait CalculationTrait
         19  => 'տասնինը',
         20  => 'քսան',
         30  => 'երեսուն',
-        40  => 'քարասուն',
+        40  => 'քառասուն',
         50  => 'հիսուն',
         60  => 'վաթսուն',
         70  => 'յոթանասուն',
@@ -103,17 +103,21 @@ trait CalculationTrait
     }
 
     /**
-     * Amount in Armenian words. $decimals = true adds the luma as a fraction,
-     * 123.43 → "Հարյուր քսաներեք 43/100" (the templates add "ՀՀ դրամ" after it);
-     * without it the decimals are dropped, as every older document expects.
+     * Amount in Armenian words. $decimals = true gives the full money phrase with
+     * the currency and the luma in words too: 132.2 → "Հարյուր երեսուներկու ՀՀ դրամ
+     * քսան լումա", 30 → "Երեսուն ՀՀ դրամ" (the order templates no longer add
+     * "ՀՀ դրամ" after it). Without it only the whole number is written and decimals
+     * are dropped, as every older document expects.
      */
     public function numberToText($number, bool $decimals = false)
 {
     if ($decimals) {
         [, $whole, $cents] = $this->splitMoney($number);
-        $text = $whole ? $this->numberToText($whole) : 'Զրո';
+        $text = ($whole ? $this->numberToText($whole) : 'Զրո') . ' ՀՀ դրամ';
 
-        return $cents ? $text . ' ' . sprintf('%02d', $cents) . '/100' : $text;
+        return $cents
+            ? $text . ' ' . mb_strtolower($this->numberToText($cents), 'UTF-8') . ' լումա'
+            : $text;
     }
 
     $number = (int) round((float) $number);
