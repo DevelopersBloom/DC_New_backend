@@ -13,10 +13,13 @@ use App\Models\Payment;
 use App\Models\Pawnshop;
 use App\Models\PostingRule;
 use App\Models\Transaction;
+use App\Traits\OrderTrait;
 use Illuminate\Support\Facades\DB;
 
 class DealUpdateService
 {
+  use OrderTrait;
+
   private const PAYMENT_PURPOSES = [
     'Ամբողջական վճարում',
     'Հերթական վճարում',
@@ -69,7 +72,11 @@ class DealUpdateService
     return count(array_filter($scopes)) > 0;
   }
 
-  public function updateOne(array $dealData, array $scopes = []): void
+  /**
+   * Returns false when the deal's order is shared with another deal and was left
+   * alone (the caller should tell the user); true otherwise.
+   */
+  public function updateOne(array $dealData, array $scopes = []): bool
   {
     $deal = Deal::findOrFail($dealData['id']);
 
@@ -118,15 +125,17 @@ class DealUpdateService
     $deal->refresh();
 
     if (!$this->hasAnyScope($scopes)) {
-      return;
+      return true;
     }
+
+    $orderSynced = true;
 
     if (!empty($scopes['pawnshop'])) {
       $this->adjustPawnshopCashbox($deal, $oldAmount, $oldCash, $newAmount, $newCash);
     }
 
     if (!empty($scopes['order']) || !empty($scopes['history']) || !empty($scopes['order_history'])) {
-      $this->syncOrder($deal, $newAmount, $newCash, $newDate);
+      $orderSynced = $this->syncOrder($deal, $newAmount, $newCash, $newDate);
       $this->syncHistory($deal, $newAmount, $newInterest, $newPenalty, $newDate);
     }
 
@@ -149,6 +158,8 @@ class DealUpdateService
     if ($oldDate !== $newDate) {
       $this->syncRelatedDates($deal, $newDate);
     }
+
+    return $orderSynced;
   }
 
   private function resolvePrincipal(Deal $deal, float $amount, float $interest, float $penalty): float
@@ -205,29 +216,73 @@ class DealUpdateService
     }
   }
 
-  private function syncOrder(Deal $deal, float $amount, bool $cash, string $date): void
+  /**
+   * The order of a non-payment deal takes the deal's amount, date and cash/bank side.
+   * Returns false when the order is shared with another deal and was left alone.
+   */
+  private function syncOrder(Deal $deal, float $amount, bool $cash, string $date): bool
+  {
+    return $this->moveOrder($deal, $cash, $date, fn (Order $order) => $amount);
+  }
+
+  /**
+   * Deals page edit of a payment deal: the deal row is edited on its own (its date
+   * drives schedules and interest), and its order follows here so the printed order
+   * matches the deal. The order amount moves by the deal's change, so an order that
+   * differs from its deal on purpose (a full payment net of the one-time fee refund,
+   * rounding) keeps that difference. $deal must already hold the new values.
+   * Returns false when the order is shared with another deal and was left alone.
+   */
+  public function syncPaymentDealOrder(Deal $deal, float $oldAmount): bool
+  {
+    $newAmount = (float) ($deal->amount ?? 0);
+
+    return $this->moveOrder(
+      $deal,
+      (bool) $deal->cash,
+      substr((string) $deal->date, 0, 10),
+      fn (Order $order) => round((float) $order->amount + $newAmount - $oldAmount, 2)
+    );
+  }
+
+  private function moveOrder(Deal $deal, bool $cash, string $date, callable $amountFor): bool
   {
     if (!$deal->order_id) {
-      return;
+      return true;
+    }
+
+    $order = Order::find($deal->order_id);
+    if (!$order) {
+      return true;
     }
 
     // An order that more than one live deal points at is not this deal's alone:
     // writing one deal's amount/date onto it would corrupt the other.
     $sharedWith = Deal::where('order_id', $deal->order_id)->whereKeyNot($deal->id)->exists();
     if ($sharedWith) {
-      return;
+      $amount = round((float) $amountFor($order), 2);
+      $unchanged = abs($amount - (float) $order->amount) < 0.005
+        && (bool) $order->cash === $cash
+        && substr((string) $order->date, 0, 10) === $date;
+
+      return $unchanged;
     }
 
-    $order = Order::find($deal->order_id);
-    if (!$order) {
-      return;
-    }
+    $amount = $amountFor($order);
+    $cashChanged = (bool) $order->cash !== $cash;
 
     // Date or cash/bank side changed: the order moves to its new date's place in its
     // series and later numbers shift (DocumentNumberService::placeOrder).
     app(DocumentNumberService::class)->placeOrder($order, $date, $cash);
 
-    $order->update(['amount' => $amount]);
+    $updates = ['amount' => $amount];
+    if ($cashChanged) {
+      // The old-style number (12 / Ա12) has a cash and a bank counter too.
+      $updates['order'] = $this->getOrder($cash, $order->type);
+    }
+    $order->update($updates);
+
+    return true;
   }
 
   private function syncHistory(Deal $deal, float $amount, float $interest, float $penalty, string $date): void
