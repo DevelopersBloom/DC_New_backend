@@ -75,4 +75,15 @@ class ContractRequestBoundsTest extends TestCase
         $this->assertFalse(ContractControllerNew::effectiveRatesFit(['annual' => 50, 'daily' => 0.1, 'kasko_annual' => 1e6]));
         $this->assertTrue(ContractControllerNew::effectiveRatesFit(['annual' => null, 'daily' => null]));
     }
+
+    public function test_missing_effective_rate_is_refused_when_there_is_interest(): void
+    {
+        // A7 / C11-3: for 15-99.9 %/day the XIRR finds no solution and returns null.
+        $this->assertFalse(ContractControllerNew::effectiveRatesFit(['annual' => null, 'daily' => null], 15.0));
+        $this->assertFalse(ContractControllerNew::effectiveRatesFit(['annual' => 70.52, 'daily' => null], 0.15));
+        // No interest: nothing to calculate.
+        $this->assertTrue(ContractControllerNew::effectiveRatesFit(['annual' => null, 'daily' => null], 0.0));
+        // Kasko rates are not required.
+        $this->assertTrue(ContractControllerNew::effectiveRatesFit(['annual' => 70.52, 'daily' => 0.146, 'kasko_annual' => null, 'kasko_daily' => null], 0.15));
+    }
 }

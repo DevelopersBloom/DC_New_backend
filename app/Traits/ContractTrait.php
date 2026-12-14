@@ -872,7 +872,9 @@ trait ContractTrait
                         $primary_parent_id = $payment->id; //659
                     }
 
-                    $current_penalty = $this->calcAmount($debt, $current_delay_days, $contract->penalty);
+                    // B22 (Q13(a)): round half up to whole dram; calcAmount() is ': int'
+                    // and cut every installment's penalty down (3,465.75 -> 3,465).
+                    $current_penalty = round($current_delay_days * (float) $contract->penalty / 100 * $debt);
                     $total_penalty_amount += ($current_penalty);
 
                 }

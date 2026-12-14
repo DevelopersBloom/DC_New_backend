@@ -357,7 +357,7 @@ class ContractControllerNew extends Controller
 
             // A7: an extreme rate gives an effective rate its column cannot hold (the
             // insert failed with 500). Refuse it as invalid input instead.
-            if (!self::effectiveRatesFit($effectiveRates)) {
+            if (!self::effectiveRatesFit($effectiveRates, (float) $contract->interest_rate)) {
                 DB::rollBack();
                 return response()->json([
                     'message' => 'The interest rate is too high: the effective rate cannot be calculated or stored.',
@@ -411,10 +411,16 @@ class ContractControllerNew extends Controller
      * A7: each effective rate is finite and fits its contracts column:
      * effective_annual_rate / effective_daily_rate decimal(15,10) (< 100,000),
      * effective_rate_kasko / effective_rate_annual_kasko decimal(12,6) (< 1,000,000).
-     * Null (not calculated) is fine.
+     * Null (not calculated) is fine only when there is no interest: with a positive
+     * interest rate a null annual/daily rate means the XIRR found no solution, which is
+     * what happens for the most extreme rates (QA A7 / C11-3: 15-99.9 %/day were saved
+     * with no effective rate). The kasko rates are not checked for null.
      */
-    public static function effectiveRatesFit(array $rates): bool
+    public static function effectiveRatesFit(array $rates, float $interestRate = 0.0): bool
     {
+        if ($interestRate > 0 && (($rates['annual'] ?? null) === null || ($rates['daily'] ?? null) === null)) {
+            return false;
+        }
         $limits = ['annual' => 1e5, 'daily' => 1e5, 'kasko_daily' => 1e6, 'kasko_annual' => 1e6];
         foreach ($limits as $key => $limit) {
             $value = $rates[$key] ?? null;
@@ -496,6 +502,25 @@ class ContractControllerNew extends Controller
             $now = !empty($validatedData['contract_created_date'])
                 ? Carbon::parse($validatedData['contract_created_date'], 'Asia/Yerevan')
                 : Carbon::now('Asia/Yerevan');
+            // C4: a cash payout may not take the cashbox (cash book balance) below zero.
+            if ($cash) {
+                $available = app(\App\Services\CashboxBalanceService::class)->availableForPayout(
+                    (int) (auth()->user()->pawnshop_id ?? $contract->pawnshop_id ?? 1),
+                    $now->format('Y-m-d')
+                );
+                if ((float) $contract->provided_amount - $available > 0.009) {
+                    DB::rollBack();
+                    return response()->json([
+                        'success'    => false,
+                        'error_code' => 'CASHBOX_INSUFFICIENT',
+                        'message'    => 'Դրամարկղում բավարար գումար չկա։ Առկա է '
+                            . number_format(max(0, $available), 2, '.', ' ') . ' դրամ, պահանջվում է '
+                            . number_format((float) $contract->provided_amount, 2, '.', ' ') . ' դրամ։',
+                        'available'  => round($available, 2),
+                    ], 422);
+                }
+            }
+
             $contract->deadline = $now->copy()
                 ->addMonthsNoOverflow((int) $contract->deadline_days) // A9
                 ->format('Y-m-d');

@@ -7,6 +7,7 @@ use App\Exports\DealsExport;
 use App\Exports\PaymentsExport;
 use App\Models\Contract;
 use App\Models\ContractAgreement;
+use App\Models\ContractAmountHistory;
 use App\Models\DocumentJournal;
 use App\Models\Order;
 use App\Services\ActivityService;
@@ -976,7 +977,9 @@ class FileController extends Controller
         $reportStart = $from->copy()->startOfDay();
         $reportEnd = $to->copy()->endOfDay();
 
-        $this->contractCalculationService->calculateAllMetrics($contract, $reportEnd->copy());
+        // C11-2: calculateAllMetrics() takes Illuminate\Support\Carbon; a ?to= date
+        // arrives here as a Carbon\Carbon (the parent class), which was a TypeError (500).
+        $this->contractCalculationService->calculateAllMetrics($contract, \Illuminate\Support\Carbon::instance($reportEnd));
 
         // countPenalty() persists penalty_amount on the contract row as a side effect;
         // restore the pre-statement value so printing a past-period statement can't
@@ -987,11 +990,21 @@ class FileController extends Controller
 
         $nextPayment = $contract->payments->where('status', 'initial')->sortBy('date')->first();
 
-        $balanceAtEnd = $contract->payments
-            ->filter(fn($p) => Carbon::parse($p->date)->lte($reportEnd))
-            ->sortByDesc('date')
-            ->first()
-            ->remaining ?? $contract->provided_amount;
+        // R12-1: the principal actually still owed at the period end, not the schedule's
+        // planned remaining (which drops unpaid installments). The provided_amount history
+        // has an 'in' row per disbursement / re-provide and an 'out' row per principal
+        // repaid (Contract::updated), the same timeline the interest calculation uses.
+        $principalHistory = ContractAmountHistory::query()
+            ->where('contract_id', $contract->id)
+            ->where('amount_type', 'provided_amount')
+            ->whereDate('date', '<=', $reportEnd->toDateString());
+        $balanceAtEnd = ContractAmountHistory::where('contract_id', $contract->id)
+            ->where('amount_type', 'provided_amount')
+            ->exists()
+            ? max(0, round((float) $principalHistory
+                ->selectRaw("SUM(CASE type WHEN 'in' THEN amount WHEN 'out' THEN -amount ELSE 0 END) AS balance")
+                ->value('balance'), 2))
+            : (float) $contract->provided_amount;
 
         $yearlyRate = round($contract->interest_rate * 365, 2);
 
@@ -1034,9 +1047,27 @@ class FileController extends Controller
             ->orderBy('date')
             ->get();
 
-        $sumPrincipal = (float)$periodDocs->where('document_type', DocumentJournal::PAY_MOTHER_AMOUNT)->sum('amount_amd');
-        $sumInterest = (float)$periodDocs->where('document_type', DocumentJournal::PAY_INTEREST_AMOUNT)->sum('amount_amd');
-        $sumPenalty = (float)$periodDocs->where('document_type', DocumentJournal::PAY_PENALTY_AMOUNT)->sum('amount_amd');
+        // R12-2: a regular payment journals PAY_*_AMOUNT, a full payoff journals the posting
+        // rule key (pay_mother_amount / pay_interest_amount, _cash for cash), and money
+        // applied from the prepayment bucket journals PREPAYMENT_APPLY_*. All of them are
+        // repayments. Loss-client RECOVERY_* entries are left out on purpose.
+        $principalTypes = [
+            DocumentJournal::PAY_MOTHER_AMOUNT,
+            DocumentJournal::PAY_MOTHER_AMOUNT_TRANSFER,
+            DocumentJournal::PAY_MOTHER_AMOUNT_CASH,
+            DocumentJournal::PREPAYMENT_APPLY_PRINCIPAL,
+        ];
+        $interestTypes = [
+            DocumentJournal::PAY_INTEREST_AMOUNT,
+            DocumentJournal::PAY_INTEREST_AMOUNT_TRANSFER,
+            DocumentJournal::PAY_INTEREST_AMOUNT_CASH,
+            DocumentJournal::PREPAYMENT_APPLY_INTEREST,
+        ];
+        $penaltyTypes = [DocumentJournal::PAY_PENALTY_AMOUNT];
+
+        $sumPrincipal = (float)$periodDocs->whereIn('document_type', $principalTypes)->sum('amount_amd');
+        $sumInterest = (float)$periodDocs->whereIn('document_type', $interestTypes)->sum('amount_amd');
+        $sumPenalty = (float)$periodDocs->whereIn('document_type', $penaltyTypes)->sum('amount_amd');
         $sumTotal = $sumPrincipal + $sumInterest + $sumPenalty;
 
         $templateProcessor->setValues([
@@ -1047,16 +1078,19 @@ class FileController extends Controller
             'sum_total'      => $this->makeMoney($sumTotal),
         ]);
 
-        $transactionTypes = [
-            DocumentJournal::PAY_MOTHER_AMOUNT,
-            DocumentJournal::PAY_INTEREST_AMOUNT,
-            DocumentJournal::PAY_PENALTY_AMOUNT,
+        $transactionTypes = array_merge($principalTypes, $interestTypes, $penaltyTypes);
+        // The payoff codes are not readable text: print them as the regular payment does.
+        $typeLabels = [
+            DocumentJournal::PAY_MOTHER_AMOUNT_TRANSFER   => DocumentJournal::PAY_MOTHER_AMOUNT,
+            DocumentJournal::PAY_MOTHER_AMOUNT_CASH       => DocumentJournal::PAY_MOTHER_AMOUNT,
+            DocumentJournal::PAY_INTEREST_AMOUNT_TRANSFER => DocumentJournal::PAY_INTEREST_AMOUNT,
+            DocumentJournal::PAY_INTEREST_AMOUNT_CASH     => DocumentJournal::PAY_INTEREST_AMOUNT,
         ];
         $transactionRows = [];
         foreach ($periodDocs->whereIn('document_type', $transactionTypes) as $doc) {
             $transactionRows[] = [
                 't_date'   => $doc->date->format('d.m.Y'),
-                't_desc'   => $doc->document_type,
+                't_desc'   => $typeLabels[$doc->document_type] ?? $doc->document_type,
                 't_amount' => $this->makeMoney($doc->amount_amd),
             ];
         }
@@ -1072,7 +1106,7 @@ class FileController extends Controller
 
         $beforePeriodAmount = DocumentJournal::query()
             ->where('contract_id', $contract->id)
-            ->where('document_type', DocumentJournal::PAY_MOTHER_AMOUNT)
+            ->whereIn('document_type', $principalTypes)
             ->where('date', '<', $reportStart->toDateString())
             ->sum('amount_amd');
 
@@ -1137,7 +1171,7 @@ class FileController extends Controller
             ];
         }
         $templateProcessor->cloneRowAndSetValues('item_description', $table_values);
-        $filename = time() . 'bond.docx';
+        $filename = Str::uuid() . '_bond.docx';
         $pathToSave = public_path('/files/download/' . $filename);
         $templateProcessor->saveAs($pathToSave);
         $downloadName = $contract->ADB_ID . '_Գրավատոմս.docx';
@@ -1232,7 +1266,7 @@ class FileController extends Controller
             'basis' => $basis ?: null,
 
         ]);
-        $filename = time() . 'order_in.docx';
+        $filename = Str::uuid() . '_order_in.docx';
         $pathToSave = public_path('/files/download/' . $filename);
         $templateProcessor->saveAs($pathToSave);
         $downloadName = $order->order . 'Մուտքի Օրդեր.docx';
@@ -1287,7 +1321,7 @@ class FileController extends Controller
             'executor' => $user ? $user->name . ' ' . $user->surname : null,
         ]);
 
-        $filename = time() . 'order_out.docx';
+        $filename = Str::uuid() . '_order_out.docx';
         $pathToSave = public_path('/files/download/' . $filename);
         $templateProcessor->saveAs($pathToSave);
         $downloadName = $order->order . ' Ելքի Օրդեր.docx';
@@ -1352,7 +1386,7 @@ class FileController extends Controller
             'purpose' => $order->purpose,
             'amount_text' => $this->numberToText($order->amount, true),
         ]);
-        $filename = time() . 'cost_order_in.docx';
+        $filename = Str::uuid() . '_cost_order_in.docx';
         $pathToSave = public_path('/files/download/' . $filename);
         $templateProcessor->saveAs($pathToSave);
         $downloadName = $order->order . ' Ծախս.docx';
@@ -1363,53 +1397,85 @@ class FileController extends Controller
         // Return the document as a response and delete the temporary file after sending
         return response()->file($pathToSave, $headers)->deleteFileAfterSend(true);
     }
+    /**
+     * C11-5: every member is read into the ZIP at once (addFromString), each source file
+     * has its own name, and every temp file is removed here: ZipArchive::addFile() reads
+     * at close(), so order files that shared a time()-based name were overwritten before
+     * they were read (cut-off members or "Unexpected length of data"), and the order
+     * files were never deleted (deleteFileAfterSend only runs when a response is sent).
+     * The contract bundle is a ZIP itself: its documents are added as their own members.
+     */
     public function downloadAllFiles($id)
     {
         $contract = Contract::where('id', $id)->firstOrFail();
 
         $zipFileName = "contract_{$contract->num}_files.zip";
-        $zipFilePath = public_path("/files/download/" . $zipFileName);
+        $zipFilePath = storage_path('app/tmp/' . Str::uuid() . '_' . $zipFileName);
+        if (!is_dir(dirname($zipFilePath))) {
+            mkdir(dirname($zipFilePath), 0775, true);
+        }
+
+        $tempFiles = [];
+        $usedNames = [];
+        $memberName = function (string $name, string $suffix) use (&$usedNames): string {
+            if (isset($usedNames[$name])) {
+                $dot = strrpos($name, '.');
+                $name = $dot === false
+                    ? $name . '_' . $suffix
+                    : substr($name, 0, $dot) . '_' . $suffix . substr($name, $dot);
+            }
+            $usedNames[$name] = true;
+            return $name;
+        };
 
         $zip = new ZipArchive;
+        if ($zip->open($zipFilePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            abort(500, 'Could not create the archive.');
+        }
 
-        if ($zip->open($zipFilePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === TRUE) {
-
+        try {
             $contractFile = $this->downloadContract($id);
-            $contractFilePath = $contractFile->getFile()->getPathname();
-            $zip->addFile($contractFilePath, "{$contract->num}_Գրավատոմս_և_Պայմանագիր.docx");
+            $bundlePath = $contractFile->getFile()->getPathname();
+            $tempFiles[] = $bundlePath;
 
-//            $bondFile = $this->downloadBond($id);
-//            $bondFilePath = $bondFile->getFile()->getPathname();
-//            $zip->addFile($bondFilePath, "{$id}_Գրավատոմս.docx");
+            $bundle = new ZipArchive;
+            if ($bundle->open($bundlePath) === true) {
+                for ($i = 0; $i < $bundle->numFiles; $i++) {
+                    $zip->addFromString($memberName(basename($bundle->getNameIndex($i)), (string) $i), $bundle->getFromIndex($i));
+                }
+                $bundle->close();
+            }
 
             $orders = Order::where('contract_id', $id)->get();
             foreach ($orders as $order) {
                 $orderFile = $this->downloadOrder($order->id);
-                if ($orderFile) {
-//                    $orderFilePath = $orderFile->getFile()->getPathname();
-//                    $zip->addFile($orderFilePath, "{$order->order}_Order.docx");
-//                    dd($orderFile->headers->get('content-disposition'));
-                    $orderFilePath = $orderFile->getFile()->getPathname();
-//
-//                    $orderFileName = basename($orderFilePath);
-                    $orderFileName = null;
-                    if ($orderFile->headers->has('content-disposition')) {
-                        $contentDisposition = $orderFile->headers->get('content-disposition');
-
-                        if (preg_match('/filename="?(?<filename>[^"]+)"?/', $contentDisposition, $matches)) {
-                            $orderFileName = $matches['filename'];
-                        }
-                    }
-
-                    $zip->addFile($orderFilePath, $orderFileName);
+                if (!$orderFile instanceof \Symfony\Component\HttpFoundation\BinaryFileResponse) {
+                    continue;
                 }
+                $orderFilePath = $orderFile->getFile()->getPathname();
+                $tempFiles[] = $orderFilePath;
+
+                $orderFileName = "{$order->order}_Order.docx";
+                $disposition = (string) $orderFile->headers->get('content-disposition');
+                if (preg_match('/filename="?(?<filename>[^"]+)"?/', $disposition, $matches)) {
+                    $orderFileName = $matches['filename'];
+                }
+
+                $zip->addFromString($memberName($orderFileName, (string) $order->id), file_get_contents($orderFilePath));
             }
 
             $zip->close();
+        } finally {
+            foreach ($tempFiles as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
         }
 
-        return response()->download($zipFilePath)->deleteFileAfterSend(true);
+        return response()->download($zipFilePath, $zipFileName)->deleteFileAfterSend(true);
     }
+
     public function exportZip()
     {
         $timestamp = now()->format('Y_m_d_H_i_s');

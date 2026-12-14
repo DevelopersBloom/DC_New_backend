@@ -354,6 +354,46 @@ class ContractCalculationService
 
 
     /**
+     * Unpaid principal and interest of the given overdue schedule rows: each row's
+     * scheduled amount minus what its payment entries dated up to $asOf already paid.
+     * Amortized rows carry principal_payment / interest_payment; classic rows carry
+     * their interest in amount (classic principal is not on these rows: 'principal' is 0).
+     *
+     * @param  iterable<\App\Models\Payment>  $rows
+     * @return array{principal: float, interest: float}
+     */
+    public static function unpaidOverdueInstallments(iterable $rows, ?string $paymentType, \DateTimeInterface $asOf): array
+    {
+        $rows = collect($rows);
+        if ($rows->isEmpty()) {
+            return ['principal' => 0.0, 'interest' => 0.0];
+        }
+
+        $paid = \App\Models\PaymentEntry::whereIn('payment_id', $rows->pluck('id'))
+            ->whereDate('date', '<=', Carbon::instance($asOf)->toDateString())
+            ->groupBy('payment_id')
+            ->selectRaw('payment_id, SUM(principal_amount) AS principal, SUM(interest_amount) AS interest')
+            ->get()
+            ->keyBy('payment_id');
+
+        $principal = 0.0;
+        $interest = 0.0;
+        foreach ($rows as $p) {
+            $paidPrincipal = (float)($paid[$p->id]->principal ?? 0);
+            $paidInterest = (float)($paid[$p->id]->interest ?? 0);
+
+            if ($paymentType === 'amortized') {
+                $principal += max(0, (float)($p->principal_payment ?? 0) - $paidPrincipal);
+                $interest += max(0, (float)($p->interest_payment ?? 0) - $paidInterest);
+            } else {
+                $interest += max(0, (float)($p->amount ?? 0) - $paidInterest);
+            }
+        }
+
+        return ['principal' => round($principal, 2), 'interest' => round($interest, 2)];
+    }
+
+    /**
      * Հաշվարկում է Ժամկետանց Գումարը, Ժամկետանց Տոկոսը և Ժամկետանց Գումարի Տոկոսը
      */
     protected function calculateOverdueData(Contract $contract, Carbon $calcToday): void
@@ -366,9 +406,13 @@ class ContractCalculationService
             ->where('status', 'initial')
             ->filter(fn($p) => Carbon::parse($p->to_date)->startOfDay()->lt($calcToday));
 
+        // C11-2: an overdue row that was paid in part still has status 'initial';
+        // only what is left unpaid on it is overdue.
+        $unpaid = self::unpaidOverdueInstallments($initialOverduePayments, $contract->payment_type, $calcToday);
+
         if ($contract->payment_type === 'amortized') {
-            $overdueAmount = $initialOverduePayments->sum(fn($p) => max(0, (float)($p->principal_payment ?? 0)));
-            $overdueInterest = $initialOverduePayments->sum(fn($p) => max(0, (float)($p->interest_payment ?? 0)));
+            $overdueAmount = $unpaid['principal'];
+            $overdueInterest = $unpaid['interest'];
 
         } elseif ($contract->payment_type === 'classic') {
             $lastPaymentRow = $contract->payments->where('last_payment', 1)->first();
@@ -376,7 +420,7 @@ class ContractCalculationService
             if ($lastPaymentRow && Carbon::parse($lastPaymentRow->to_date)->startOfDay()->lt($calcToday)) {
                 $overdueAmount = max(0, (float)($lastPaymentRow->mother ?? 0));
             }
-            $overdueInterest = $initialOverduePayments->sum(fn($p) => max(0, (float)($p->amount ?? 0)));
+            $overdueInterest = $unpaid['interest'];
         }
 
         $contract->overdue_amount   = round($overdueAmount, 2);

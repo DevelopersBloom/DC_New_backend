@@ -46,6 +46,12 @@ class ContractCancellationService
 
             $paymentCount = Payment::where('contract_id', $contract->id)->delete();
 
+            // C11-2: the collateral's estimated_amount 'in' row from contract creation
+            // would otherwise stay in the collateral stock of the reports for good.
+            // Soft delete: the reports skip deleted rows, the row stays for audit.
+            // (A provided_amount row cannot exist here: blockingReason() refuses that.)
+            $historyCount = ContractAmountHistory::where('contract_id', $contract->id)->delete();
+
             // Free the collateral for a new contract; the ids stay in the activity log.
             $itemIds = $contract->items()->pluck('items.id')->all();
             $contract->items()->detach();
@@ -64,11 +70,12 @@ class ContractCancellationService
             $this->activityService->log(
                 'cancel_contract',
                 sprintf(
-                    'Cancelled contract #%s (%s): %s. Payments voided: %d; items detached: [%s]; loan applications reopened: [%s]',
+                    'Cancelled contract #%s (%s): %s. Payments voided: %d; amount history rows removed: %d; items detached: [%s]; loan applications reopened: [%s]',
                     $contract->num,
                     $reasonCode ?? 'no code',
                     $reason,
                     $paymentCount,
+                    $historyCount,
                     implode(',', $itemIds),
                     implode(',', $applicationIds)
                 ),

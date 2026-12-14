@@ -239,17 +239,17 @@ class CreditRegistryL002Service
         if ($days <= 0) {
             return ['interest_payment' => 0, 'principal_payment' => 0];
         }
-        $query = Payment::where('contract_id', $contract->id)
+        $rows = Payment::where('contract_id', $contract->id)
             ->where('status', 'initial')
-            ->where('date', '<', now());
+            ->where('date', '<', now())
+            ->get();
 
-        if ($contract->payment_type == 'amortized') {
-            $interestPayment = (clone $query)->sum('interest_payment');
-            $principalPayment = (clone $query)->sum('principal_payment');
-        } else {
-            $interestPayment = (clone $query)->sum('amount');
-            $principalPayment = 0;
-        }
-       return ['interest_payment' => $interestPayment, 'principal_payment' => $principalPayment];
+        // C11-2: a row paid in part stays 'initial'; report only its unpaid part.
+        $unpaid = ContractCalculationService::unpaidOverdueInstallments($rows, $contract->payment_type, now());
+
+        return [
+            'interest_payment' => $unpaid['interest'],
+            'principal_payment' => $contract->payment_type == 'amortized' ? $unpaid['principal'] : 0,
+        ];
     }
 }
