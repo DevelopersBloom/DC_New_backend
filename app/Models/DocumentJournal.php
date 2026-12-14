@@ -106,6 +106,24 @@ class DocumentJournal extends Model
     }
 
     /**
+     * NDM5: the ledger rows of an NDM loan's repayment rows (interest, principal, tax),
+     * each hung on its own row (they used to hang on the loan's base journal). A soft
+     * delete of the loan reaches them through LoanNdm::deleting, which deletes each
+     * row; a force delete of the loan uses this query so none is left behind.
+     */
+    public static function ndmRepaymentTransactions(?string $loanType, $loanId)
+    {
+        $ids = self::withTrashed()->where('journalable_type', $loanType)
+            ->where('journalable_id', $loanId)
+            ->whereIn('document_type', [self::INTEREST_REPAYMENT, self::LOAN_REPAYMENT, self::TAX_REPAYMENT])
+            ->pluck('id');
+
+        return Transaction::query()
+            ->where('transactionable_type', self::class)
+            ->whereIn('transactionable_id', $ids);
+    }
+
+    /**
      * Repeats (+1) or takes back (-1) an NDM deal's movement in the pawnshop's cash
      * or bank box: in-deals add money, out-deals take it.
      */

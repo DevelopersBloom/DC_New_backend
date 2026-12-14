@@ -36,7 +36,11 @@ class StoreLoanNdmRequest extends FormRequest
 
             'contract_date' => ['required', 'date'],
             'disbursement_date' => ['required', 'date'],
-            'maturity_date' => ['nullable', 'date'],
+            // NDM11 (owner: every loan has a term): the stored interest is figured up to
+            // this date; without it store() failed with a 500.
+            // NDM12: a maturity before (or on) the receipt was accepted, and store()
+            // then figured interest over the absolute gap in days.
+            'maturity_date' => ['required', 'date', 'after:disbursement_date'],
             'comment' => ['nullable', 'string'],
 
             'pawnshop_id' => ['required', 'exists:pawnshops,id'],
@@ -55,6 +59,14 @@ class StoreLoanNdmRequest extends FormRequest
             'actual_interest_rate' => ['nullable', 'numeric', 'between:0,100'],
             'effective_interest_amount' => ['nullable', 'numeric', 'min:0'],
             'calculate_effective_amount' => ['boolean'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'maturity_date.required' => 'Մարման ամսաթիվը պարտադիր է։',
+            'maturity_date.after' => 'Մարման ամսաթիվը պետք է լինի ստացման ամսաթվից հետո։',
         ];
     }
 }

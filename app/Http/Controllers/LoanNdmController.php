@@ -27,6 +27,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 class LoanNdmController extends Controller
@@ -119,7 +120,8 @@ class LoanNdmController extends Controller
 
             $isPhysical = true;
             $data['income'] = $isPhysical
-                ? $interestAmount - round($interestAmount * ($data['tax_rate'] / 100), 2)
+                // NDM11: tax_rate is optional; it was read unguarded (500). 0 as update() does.
+                ? $interestAmount - round($interestAmount * (($data['tax_rate'] ?? 0) / 100), 2)
                 : $interestAmount;
 
             $data['user_id'] = auth()->id();
@@ -203,7 +205,8 @@ class LoanNdmController extends Controller
             $journal->save();
             $this->activity->log(
                 action: 'loan_ndm_updated',
-                description: "Updated Loan NDM #{$loan->id}, doc journal {$journalPayload->id}",
+                // NDM7: $journalPayload is an array; reading ->id threw and rolled every edit back (500).
+                description: "Updated Loan NDM #{$loan->id}, doc journal {$journal->id}",
                 model: LoanNdm::class,
                 modelId: $loan->id
             );
@@ -384,8 +387,10 @@ class LoanNdmController extends Controller
                 $debitAccountId = $rule->debit_account_id;
                 $creditAccountId = $rule->credit_account_id;
 
-                $partnerId = $rule->debit_partner_id;
-                $creditPartnerId = $rule->credit_partner_id;
+                // NDM9: the rule's columns are debit_partner / credit_partner ("client" or
+                // a company name); debit_partner_id never existed, so the lender was NULL.
+                $partnerId = $rule->resolveDebitPartnerId($loan);
+                $creditPartnerId = $rule->resolveCreditPartnerId($loan);
 
                 $order = $this->createNdmOrder($loan, Deal::IN_DEAL, $amount, (bool) $data['cash'], $date, DocumentJournal::LOAN_ATTRACTION);
 
@@ -713,6 +718,18 @@ class LoanNdmController extends Controller
 
 
         DB::beginTransaction();
+
+        // NDM2: interest is booked up to calc_date already. Posting up to that date or
+        // an earlier one booked a period twice, and an earlier one also moved calc_date
+        // back, so the night job accrued it again. Locked, so two posts cannot both pass.
+        $bookedTo = LoanNdm::whereKey($loan->id)->lockForUpdate()->value('calc_date');
+        if ($bookedTo && Carbon::parse($data['calculation_date'])->startOfDay()->lte(Carbon::parse($bookedTo)->startOfDay())) {
+            DB::rollBack();
+            throw ValidationException::withMessages([
+                'calculation_date' => 'Տոկոսն արդեն հաշվարկված է մինչև ' . Carbon::parse($bookedTo)->format('d.m.Y') . '։ Ընտրեք ավելի ուշ ամսաթիվ։',
+            ]);
+        }
+
         try {
             $loan->calc_date = $data['calculation_date'];
             $loan->save();
@@ -828,8 +845,26 @@ class LoanNdmController extends Controller
         $interest  = (float)($data['interest_amount'] ?? 0);
         $taxInt    = (float)($data['tax_from_interest'] ?? 0);
 
+        // NDM6: an all-zero repayment answered "ok" and stored an empty detail row.
+        if ($principal <= 0 && $interest <= 0 && $taxInt <= 0) {
+            throw ValidationException::withMessages([
+                'principal_amount' => 'Մուտքագրեք մարվող մայր գումարը, տոկոսը կամ հարկը։',
+            ]);
+        }
 
         $result = DB::transaction(function () use ($data, $baseJournal, $loan, $principal, $interest, $taxInt) {
+            // NDM6: principal could be repaid past what is owed. Locked, so two repayments
+            // at once cannot both pass.
+            if ($principal > 0) {
+                LoanNdm::whereKey($loan->id)->lockForUpdate()->first();
+                $owed = $this->ndmPrincipalOwed($loan);
+                if ($principal - $owed > 0.009) {
+                    throw ValidationException::withMessages([
+                        'principal_amount' => 'Մայր գումարի մարումը գերազանցում է պարտքը։ Մնացել է ' . number_format($owed, 2, '.', '') . '։',
+                    ]);
+                }
+            }
+
             $lombardId = Client::where('company_name','Diamond Credit')->value('id') ?? 1;
             $clientId = $loan->client_id;
             $loanAccountId = $loan->account_id;
@@ -859,7 +894,8 @@ class LoanNdmController extends Controller
                 'tax_from_penalty_pr'       => (float)($data['tax_from_penalty_pr']       ?? 0),
                 'tax_from_penalty_int'      => (float)($data['tax_from_penalty_int']      ?? 0),
                 'total_amount'              => (float)($data['total_amount']              ?? 0),
-                'account_id' => $data['account_id']
+                // NDM11: optional (nullable column, only stored here); read unguarded it was a 500.
+                'account_id' => $data['account_id'] ?? null,
             ];
 
             /** @var \App\Models\NdmRepaymentDetail $detail */
@@ -873,8 +909,9 @@ class LoanNdmController extends Controller
                 if (!$ruleInterestPayment) {
                     throw new \RuntimeException('Posting rule for interest_payment not found');
                 }
-                $debitClient = $ruleInterestPayment->debit_client_id;
-                $creditClient = $ruleInterestPayment->credit_client_id;
+                // NDM9: resolve the partner columns (debit_client_id never existed).
+                $debitClient = $ruleInterestPayment->resolveDebitPartnerId($loan);
+                $creditClient = $ruleInterestPayment->resolveCreditPartnerId($loan);
 
                 $debitInterestPayment = $ruleInterestPayment->debit_account_id;
                 $creditInterestPayment = $ruleInterestPayment->credit_account_id;
@@ -913,7 +950,9 @@ class LoanNdmController extends Controller
                         'credit_partner_id' => $creditClient,
                     ]);
 
-                $baseJournal->transactions()->create([
+                // NDM5: on its own row, not the loan's base journal, so deleting this
+                // repayment (DocumentJournal::deleting) takes its ledger entry with it.
+                $j->transactions()->create([
                     'date'              => $data['operation_date'],
                     'document_type'     => 'Տոկոսի մարում',
                     'document_number' => $transactionDocumentNumber,
@@ -935,11 +974,12 @@ class LoanNdmController extends Controller
 
                 $ruleLoanPayment = PostingRule::where('business_event_filter', 'loan_payment')
                     ->first();
-                $principalDebitClient = $ruleLoanPayment->debit_client_id;
-                $principalCreditClient = $ruleLoanPayment->credit_client_id;
                 if (!$ruleLoanPayment) {
                     throw new \RuntimeException('Posting rule for loan_payment not found');
                 }
+                // NDM9: resolve the partner columns (debit_client_id never existed).
+                $principalDebitClient = $ruleLoanPayment->resolveDebitPartnerId($loan);
+                $principalCreditClient = $ruleLoanPayment->resolveCreditPartnerId($loan);
 
                 $debitLoanPayment = $ruleLoanPayment->debit_account_id;
                 $creditLoanPayment = $ruleLoanPayment->credit_account_id;
@@ -978,7 +1018,9 @@ class LoanNdmController extends Controller
                         'credit_partner_id' => $principalCreditClient,
                     ]);
 
-                $baseJournal->transactions()->create([
+                // NDM5: on its own row, not the loan's base journal, so deleting this
+                // repayment (DocumentJournal::deleting) takes its ledger entry with it.
+                $j->transactions()->create([
                     'date'              => $data['operation_date'],
                     'document_type'     => Transaction::LOAN_REPAYMENT,
                     'document_number' => $transactionDocumentNumber,
@@ -999,40 +1041,21 @@ class LoanNdmController extends Controller
             if ($taxInt > 0) {
                 $ruleTax = PostingRule::where('business_event_filter', 'tax_collection')
                     ->first();
-                $taxDebitClient = $ruleTax->debit_client_id;
-                $taxCreditClient = $ruleTax->credit_client_id;
                 if (!$ruleTax) {
                     throw new \RuntimeException('Posting rule for tax_collection not found');
                 }
+                // NDM9: resolve the partner columns (debit_client_id never existed).
+                $taxDebitClient = $ruleTax->resolveDebitPartnerId($loan);
+                $taxCreditClient = $ruleTax->resolveCreditPartnerId($loan);
 
                 $debitTax = $ruleTax->debit_account_id;
                 $creditTax = $ruleTax->credit_account_id;
 
-                $order = $this->createNdmOrder($loan, Deal::OUT_DEAL, $taxInt, (bool) $commonJ['cash'], $data['operation_date'], 'Հարկի գանձում տոկոսի մարումից');
-
-                $deal = $this->createDeal(
-                    $taxInt,
-                    null,
-                    null,
-                    null,
-                    null,
-                    Deal::OUT_DEAL,
-                    null,
-                    $clientId,
-                    $order->id,
-                    $commonJ['cash'],
-                    null,
-                    'Հարկի գանձում տոկոսի մարումից',
-                    Deal::NDM_DEAL,
-                    null,
-                    null,
-                    null,
-                    $loan->pawnshop_id,
-                    $data['operation_date']
-                );
-
+                // NDM5: the tax is withheld from the lender's interest and paid to the
+                // state later, so no money leaves now: no cash order and no deal (the
+                // deal made the cash book show it as spent). Only the ledger entry moves
+                // it from interest payable to tax payable.
                 $j = DocumentJournal::create($commonJWithFK + [
-                        'deal_id'           => $deal->id,
                         'document_type'     => 'Հարկի գանձում տոկոսի մարումից',
                         'document_number'   => $documentNumber,
                         'amount_amd'        => $taxInt,
@@ -1042,7 +1065,9 @@ class LoanNdmController extends Controller
                         'credit_partner_id' => $taxCreditClient,
                     ]);
 
-                $baseJournal->transactions()->create([
+                // NDM5: on its own row, not the loan's base journal, so deleting this
+                // repayment (DocumentJournal::deleting) takes its ledger entry with it.
+                $j->transactions()->create([
                     'date'              => $data['operation_date'],
                     'document_type'     => 'Հարկի գանձում տոկոսի մարումից',
                     'document_number' => $transactionDocumentNumber,
@@ -1085,6 +1110,31 @@ class LoanNdmController extends Controller
      * series (IN / OUT / T-IN / T-OUT) and dated on the operation day. The lender is
      * the order's client, so the printout's Վճարող / Ստացող row shows them.
      */
+    /**
+     * NDM6: principal still owed to the lender: every receipt (Վարկի ներգրավում rows on
+     * the loan's base journal) less every principal repaid (Վարկի մարում rows on the loan).
+     * Over all dates, so a backdated repayment is not refused for its order alone.
+     */
+    private function ndmPrincipalOwed(LoanNdm $loan): float
+    {
+        $baseIds = DocumentJournal::where('journalable_type', LoanNdm::class)
+            ->where('journalable_id', $loan->id)
+            ->where('document_type', DocumentJournal::LOAN_NDM_TYPE)
+            ->pluck('id');
+
+        $received = (float) DocumentJournal::where('journalable_type', DocumentJournal::class)
+            ->whereIn('journalable_id', $baseIds)
+            ->where('document_type', DocumentJournal::LOAN_ATTRACTION)
+            ->sum('amount_amd');
+
+        $repaid = (float) DocumentJournal::where('journalable_type', LoanNdm::class)
+            ->where('journalable_id', $loan->id)
+            ->where('document_type', DocumentJournal::LOAN_REPAYMENT)
+            ->sum('amount_amd');
+
+        return round($received - $repaid, 2);
+    }
+
     private function createNdmOrder(LoanNdm $loan, string $type, float $amount, bool $cash, string $date, string $purpose): Order
     {
         // Same rounding createDeal applies, so the order and its deal carry one amount.

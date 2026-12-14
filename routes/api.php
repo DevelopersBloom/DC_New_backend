@@ -180,7 +180,8 @@ Route::group(['middleware' => ['jwt.auth', 'jwt.fresh', 'password.changed']], fu
         Route::put('posting-rules', [PostingRuleController::class, 'update']);
         Route::apiResource('business-events', BusinessEventController::class);
         Route::apiResource('reminder-orders', ReminderOrderController::class);
-        Route::apiResource('loan-ndms', LoanNdmController::class);
+        // NDM11: no show() / destroy() in the controller, so both were a 500; one loan is GET loan-ndm/by-journal/{journal}.
+        Route::apiResource('loan-ndms', LoanNdmController::class)->except(['show', 'destroy']);
         Route::post('/loan-ndm/attach', [LoanNdmController::class, 'attachLoanNdm'])->middleware(['can:attach_loan_ndm', 'idempotent:loan_ndm.attach']);
         Route::get('/loan-ndm/attraction/{journalId}', [LoanNdmController::class, 'getLoanAttraction'])->middleware('can:view_loan_attraction');
         Route::put('/loan-ndm/attraction', [LoanNdmController::class, 'updateLoanAttraction'])->middleware('can:update_loan_attraction');

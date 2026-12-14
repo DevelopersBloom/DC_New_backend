@@ -324,6 +324,8 @@ class DocumentJournalController
 
             if ($journal->document_type === DocumentJournal::LOAN_NDM_TYPE) {
                 $journal->transactions()->withTrashed()->forceDelete();
+                // NDM5: repayment entries hang on their own rows now.
+                DocumentJournal::ndmRepaymentTransactions($journal->journalable_type, $journal->journalable_id)->withTrashed()->forceDelete();
                 $journal->journals()->withTrashed()->forceDelete();
 
                 $source = $journal->journalable;
