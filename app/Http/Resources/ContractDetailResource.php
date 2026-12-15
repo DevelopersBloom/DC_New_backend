@@ -102,6 +102,7 @@ class ContractDetailResource extends JsonResource
                 'phone'             => $this->client->phone,
                 'additional_phone'  => $this->client->additional_phone,
                 'email'             => $this->client->email,
+                'email_verified'    => $this->client->email_verified_at !== null,
                 'date_of_birth'     => Carbon::parse($this->client->date_of_birth)->format('d-m-Y'),
                 'passport_series'   => $this->client->passport_series,
                 'passport_validity' => Carbon::parse($this->client->passport_validity)->format('d-m-Y'),

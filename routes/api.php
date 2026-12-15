@@ -232,6 +232,8 @@ Route::group(['middleware' => ['jwt.auth', 'jwt.fresh', 'password.changed']], fu
     Route::prefix('clients')->group(function () {
         Route::put('/{id}/update', [ClientControllerNew::class, 'updateClientData'])->middleware('can:update_client');
         Route::put('/{id}/fico-score', [ClientControllerNew::class, 'updateFicoScore'])->whereNumber('id')->middleware('can:update_client');
+        Route::post('/{id}/email/send-code', [ClientControllerNew::class, 'sendEmailCode'])->whereNumber('id')->middleware('can:update_client');
+        Route::post('/{id}/email/verify', [ClientControllerNew::class, 'verifyEmailCode'])->whereNumber('id')->middleware('can:update_client');
         Route::get('/', [ClientControllerNew::class, 'index'])->middleware('can:view_clients');
         Route::get('/upcoming-birthdays', [ClientControllerNew::class, 'getUpcomingBirthdays'])->middleware('can:view_clients');
         Route::get('/{id}',[ClientControllerNew::class,'show'])->middleware('can:view_clients');

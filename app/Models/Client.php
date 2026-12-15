@@ -86,12 +86,24 @@ class Client extends Model
         'is_married'           => 'boolean',
         'fico_score'           => 'integer',
         'fico_score_date'      => 'date:Y-m-d',
+        'email_verified_at'    => 'datetime',
     ];
 
 
     protected static function boot()
     {
         parent::boot();
+        // A verified e-mail stays verified only for that address: a new address
+        // (or none) needs its own code (ClientEmailVerificationService).
+        static::saving(function (Client $client) {
+            if ($client->exists && $client->isDirty('email') && !$client->isDirty('email_verified_at')) {
+                $old = strtolower(trim((string) $client->getOriginal('email')));
+                $new = strtolower(trim((string) $client->email));
+                if ($old !== $new) {
+                    $client->email_verified_at = null;
+                }
+            }
+        });
         static::created(function ($client) {
             $pawnshopId = auth()->user()->pawnshop_id ?? 1;
             if ($pawnshopId) {
@@ -105,6 +117,15 @@ class Client extends Model
         // Any save — the nightly classification job included, with no user, so
         // `?? 1` — linked the client to a branch. A branch is linked when it creates
         // the client (above) or edits it by hand (ClientControllerNew::updateClientData).
+    }
+
+    /**
+     * Money is not disbursed to a client whose e-mail is filled in but not verified.
+     * A client with no e-mail is not blocked.
+     */
+    public function emailBlocksDisbursement(): bool
+    {
+        return trim((string) $this->email) !== '' && $this->email_verified_at === null;
     }
 
     public function pawnshopClients(): HasMany

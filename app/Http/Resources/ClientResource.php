@@ -52,6 +52,8 @@ class ClientResource extends JsonResource
             'type'        => $this->type,
             'display_name'=> $this->display_name,
             'email'       => $this->email,
+            'email_verified_at' => optional($this->email_verified_at)->toDateTimeString(),
+            'email_verified'    => $this->email_verified_at !== null,
             'phone'       => $this->phone,
             'additional_phone' => $this->additional_phone,
             'country'     => $this->country,

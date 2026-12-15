@@ -468,6 +468,15 @@ class ContractControllerNew extends Controller
         ]);
     }
 
+    private static function emailNotVerifiedResponse(): JsonResponse
+    {
+        return response()->json([
+            'success'    => false,
+            'error_code' => 'CLIENT_EMAIL_NOT_VERIFIED',
+            'message'    => 'Հաճախորդի էլ. փոստը հաստատված չէ։ Ուղարկեք հաստատման կոդը և մուտքագրեք այն մինչև գումարի տրամադրումը։',
+        ], 422);
+    }
+
     public function payContractAmount(Request $request)
     {
         $validatedData = $request->validate([
@@ -496,8 +505,14 @@ class ContractControllerNew extends Controller
                 ], 422);
             }
 
-            $contract->payments()->forcedelete();
             $client = $contract->client;
+            // A filled-in e-mail must be verified (code sent to the client) before payout.
+            if ($client && $client->emailBlocksDisbursement()) {
+                DB::rollBack();
+                return self::emailNotVerifiedResponse();
+            }
+
+            $contract->payments()->forcedelete();
             $client_name = $client->name . ' ' . $client->surname . ($client->middle_name ? ' ' . $client->middle_name : '');
             // Always by bank (owner decision 2026-12-15): no more "under 20,000 is cash".
             $cash = false;
@@ -1100,6 +1115,10 @@ class ContractControllerNew extends Controller
         $contract = Contract::findOrFail($validatedData['contract_id']);
         $client = $contract->client;
         $client->loadMissing('classification');
+
+        if ($client && $client->emailBlocksDisbursement()) {
+            return self::emailNotVerifiedResponse();
+        }
 
         if (!$contract->provided_at) {
             return response()->json(['message' => 'Initial disbursement has not occurred yet.'], 422);

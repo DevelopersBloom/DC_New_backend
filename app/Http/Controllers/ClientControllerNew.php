@@ -23,6 +23,7 @@ use App\Models\DocumentJournal;
 use App\Models\PostingRule;
 use App\Models\Transaction;
 use App\Services\ClientClassificationService;
+use App\Services\ClientEmailVerificationService;
 use App\Services\ClientService;
 use App\Traits\CalculatesAccountBalancesTrait;
 use App\Traits\CorrectReserveTrait;
@@ -1026,4 +1027,32 @@ class ClientControllerNew extends Controller
             'data' => $result
         ]);
     }
+
+    /**
+     * Mails a 6-digit code to the client's e-mail; the operator enters it with
+     * verifyEmailCode() while the client is present.
+     */
+    public function sendEmailCode(int $id, ClientEmailVerificationService $service): JsonResponse
+    {
+        $client = Client::findOrFail($id);
+        $result = $service->send($client, Auth::id());
+
+        return response()->json(collect($result)->except('status')->all(), $result['status']);
+    }
+
+    public function verifyEmailCode(Request $request, int $id, ClientEmailVerificationService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'code' => ['required', 'string', 'regex:/^\s*\d{6}\s*$/'],
+        ], [
+            'code.required' => 'Կոդը պարտադիր է։',
+            'code.regex'    => 'Կոդը պետք է լինի 6 թվանշան։',
+        ]);
+
+        $client = Client::findOrFail($id);
+        $result = $service->verify($client, $data['code']);
+
+        return response()->json(collect($result)->except('status')->all(), $result['status']);
+    }
 }
+
