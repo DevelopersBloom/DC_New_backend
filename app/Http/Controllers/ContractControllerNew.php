@@ -372,7 +372,9 @@ class ContractControllerNew extends Controller
                 'effective_rate_annual_kasko' => $effectiveRates['kasko_annual'],
             ]);
             $client_name = $client->name . ' ' . $client->surname . ($client->middle_name ? ' ' . $client->middle_name : '');
-            $cash = $contract->provided_amount < 20000 ? true : false;
+            // Disbursements are always by bank (owner decision 2026-12-15); the old
+            // "under 20,000 is cash" rule is gone.
+            $cash = false;
 
             $this->createOrderHistoryEntry($contract,$client->id, $client_name, 'out', 'opening', $contract->provided_amount, $cash, Contract::CONTRACT_OPENING,$contract->num,$pawnshop_id,$date);
 
@@ -497,7 +499,8 @@ class ContractControllerNew extends Controller
             $contract->payments()->forcedelete();
             $client = $contract->client;
             $client_name = $client->name . ' ' . $client->surname . ($client->middle_name ? ' ' . $client->middle_name : '');
-            $cash = $contract->provided_amount < 20000;
+            // Always by bank (owner decision 2026-12-15): no more "under 20,000 is cash".
+            $cash = false;
             $category_id = $contract->category_id;
             $now = !empty($validatedData['contract_created_date'])
                 ? Carbon::parse($validatedData['contract_created_date'], 'Asia/Yerevan')

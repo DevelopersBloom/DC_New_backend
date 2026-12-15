@@ -55,7 +55,9 @@ class StoreLoanNdmRequest extends FormRequest
             'department' => ['nullable','string'],
 
             'tax_rate' => ['nullable', 'numeric', 'between:0,100'],
-            'effective_interest_rate' => ['nullable', 'numeric', 'between:0,100'],
+            // NDM3 (owner decision 2026-12-15): without it the interest expense (Dr 70315)
+            // was booked as 0 while the nominal interest payable kept accruing.
+            'effective_interest_rate' => ['required', 'numeric', 'between:0,100'],
             'actual_interest_rate' => ['nullable', 'numeric', 'between:0,100'],
             'effective_interest_amount' => ['nullable', 'numeric', 'min:0'],
             'calculate_effective_amount' => ['boolean'],
@@ -67,6 +69,7 @@ class StoreLoanNdmRequest extends FormRequest
         return [
             'maturity_date.required' => 'Մարման ամսաթիվը պարտադիր է։',
             'maturity_date.after' => 'Մարման ամսաթիվը պետք է լինի ստացման ամսաթվից հետո։',
+            'effective_interest_rate.required' => 'Արդյունավետ տոկոսադրույքը պարտադիր է։',
         ];
     }
 }

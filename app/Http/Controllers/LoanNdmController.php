@@ -356,11 +356,15 @@ class LoanNdmController extends Controller
             'document_journal_id' => 'required|integer|exists:documents_journal,id',
             'date'         => 'required|date',
             'amount'       => 'required|numeric|min:0.01',
-            'cash'         => 'required|boolean',
+            'cash'         => 'sometimes|boolean',
             'account_id'   => 'required|integer|exists:chart_of_accounts,id',
             'comment'      => 'nullable|string|max:500',
             'document_number' => 'nullable|string|max:64',
         ]);
+        // NDM4 (owner decision 2026-12-15): attracted loans are received and repaid by
+        // bank only. The posting rules use the bank account (102101), so a 'cash' choice
+        // put the money in the cash book while the ledger booked it to the bank.
+        $data['cash'] = false;
 
         try {
             $result = DB::transaction(function () use ($data) {
@@ -517,11 +521,15 @@ class LoanNdmController extends Controller
             'document_journal_id' => 'required|integer|exists:documents_journal,id',
             'date'                => 'required|date',
             'amount'              => 'required|numeric|min:0.01',
-            'cash'                => 'required|boolean',
+            'cash'                => 'sometimes|boolean',
             'account_id'          => 'nullable|integer',
             'comment'             => 'nullable|string|max:500',
             'document_number'     => 'nullable|string|max:64',
         ]);
+        // NDM4 (owner decision 2026-12-15): attracted loans are received and repaid by
+        // bank only. The posting rules use the bank account (102101), so a 'cash' choice
+        // put the money in the cash book while the ledger booked it to the bank.
+        $data['cash'] = false;
 
         try {
             return DB::transaction(function () use ($data) {
@@ -831,6 +839,10 @@ class LoanNdmController extends Controller
             'total_amount'              => 'nullable|numeric|min:0',
             'account_id'                =>  'nullable|integer|exists:chart_of_accounts,id',
         ]);
+        // NDM4 (owner decision 2026-12-15): attracted loans are received and repaid by
+        // bank only. The posting rules use the bank account (102101), so a 'cash' choice
+        // put the money in the cash book while the ledger booked it to the bank.
+        $data['cash'] = false;
 
         $baseJournal = DocumentJournal::with('journalable')->findOrFail($data['document_journal_id']);
 

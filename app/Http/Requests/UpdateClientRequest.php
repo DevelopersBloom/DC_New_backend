@@ -17,7 +17,8 @@ class UpdateClientRequest extends FormRequest
 
         $common = [
             'type' => ['sometimes', Rule::in(['individual','legal'])],
-            'email' => ['nullable','email','max:255'],
+            // The domain must exist and accept mail (DNS/MX), not only look like an address.
+            'email' => ['nullable', 'email:rfc,dns', 'max:255'],
             'phone' => ['nullable','string','max:20'],
             'additional_phone' => ['nullable','string','max:20'],
             'country' => ['nullable','string','max:255'],
@@ -115,6 +116,7 @@ class UpdateClientRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'email.email' => 'Էլ. փոստի հասցեն սխալ է կամ դոմենը գոյություն չունի։',
             // CU9
             'date_of_birth.before_or_equal' => 'Ծննդյան ամսաթիվը չի կարող լինել ապագայում։',
             'type.in' => 'Տեսակը պետք է լինի individual կամ legal։',

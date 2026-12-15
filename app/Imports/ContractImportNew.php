@@ -180,7 +180,8 @@ class ContractImportNew implements ToCollection
             $deadline = (clone $date)->addDays($deadline_days);
             // Create contract
             $contract = $this->contractService->createContract($client->id, $contract_data, $deadline);
-            $cash = $contract->provided_amount < 20000;
+            // Always by bank (owner decision 2026-12-15): no more "under 20,000 is cash".
+            $cash = false;
             // Prepare full client name
             $client_fullname = $client->name . ' ' . $client->surname;
             if ($client->middle_name) {
