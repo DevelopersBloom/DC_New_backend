@@ -270,6 +270,12 @@ DealController extends Controller
             return $blocked;
         }
 
+        // A cash top-up, and cash taken to the bank, move cash; only the bank top-up
+        // from an unknown person does not.
+        if ($refused = $this->wholeDramForCash($request, !(bool) $request->from_unknown_user)) {
+            return $refused;
+        }
+
         $amount = str_replace(',', '', $request->amount);
         $name = $request->name;
         $receiver = $request->receiver;
@@ -354,6 +360,9 @@ DealController extends Controller
         $this->validateCashOrder($request, [
             'type' => 'nullable|in:in,out',
         ]);
+        if ($refused = $this->wholeDramForCash($request, (bool) $request->cash)) {
+            return $refused;
+        }
 
         $name = $request->name;
         $amount = $request->amount;
@@ -382,6 +391,9 @@ DealController extends Controller
         [$date, $blocked] = $this->operationDate($request);
         if ($blocked) {
             return $blocked;
+        }
+        if ($refused = $this->wholeDramForCash($request, (bool) $request->cash)) {
+            return $refused;
         }
 
         $name = $request->name;
@@ -424,6 +436,29 @@ DealController extends Controller
         $request->validate(array_merge([
             'amount' => 'required|numeric|gt:0',
         ], $extra));
+    }
+
+    /**
+     * C15-5 (owner decision 2026-12-16): cash has no luma, so a cash amount is rounded
+     * to whole dram (half up) once, before the order and the deal are made. Only the
+     * order used to be rounded: a 132.20 top-up printed 132 while the deal and the
+     * cash box moved 132.20. An amount that rounds to 0 is refused.
+     */
+    private function wholeDramForCash(Request $request, bool $movesCash): ?\Illuminate\Http\JsonResponse
+    {
+        if (!$movesCash) {
+            return null;
+        }
+        $rounded = round((float) $request->input('amount'));
+        if ($rounded < 1) {
+            return response()->json([
+                'message' => 'Կանխիկ գումարը պետք է լինի առնվազն 1 դրամ։',
+                'errors'  => ['amount' => ['Կանխիկ գումարը պետք է լինի առնվազն 1 դրամ։']],
+            ], 422);
+        }
+        $request->merge(['amount' => $rounded]);
+
+        return null;
     }
 
     private function createCashboxOrder($name,$amount, $type, $receiver,$purpose,$cash, string $date)

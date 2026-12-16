@@ -78,6 +78,11 @@ class CountPenaltyTest extends TestCase
                 'pawnshop_id' => $pawnshop->id,
                 'amount'      => $alreadyPaid,
                 'date'        => '2026-08-26',
+                // Required columns with no default (QA C15-2).
+                'user_id'        => \App\Models\User::query()->value('id'),
+                'reference'      => 'TEST-PENALTY-' . $payment->id,
+                'balance_before' => $amount,
+                'balance_after'  => $amount - $alreadyPaid,
             ]);
         }
 
@@ -111,6 +116,17 @@ class CountPenaltyTest extends TestCase
         $contract = $this->makeContractWithOverdueRow(100000, 0);
 
         $this->assertEquals(3900, $this->countPenalty($contract)['penalty_amount']);
+    }
+
+    public function test_penalty_is_rounded_half_up_to_whole_dram(): void
+    {
+        // B22: debt = 100000 − 98500 = 1500; 30 × 0.13% × 1500 = 58.5 → 59 (it was cut to 58).
+        $contract = $this->makeContractWithOverdueRow(100000, 98500);
+        $this->assertEquals(59, $this->countPenalty($contract)['penalty_amount']);
+
+        // 30 × 0.13% × 10010 = 390.39 → 390: below .5 rounds down.
+        $contract = $this->makeContractWithOverdueRow(100010, 90000);
+        $this->assertEquals(390, $this->countPenalty($contract)['penalty_amount']);
     }
 
     public function test_no_penalty_when_remaining_debt_is_at_or_below_1000(): void

@@ -73,7 +73,7 @@ class UserManagementTest extends TestCase
             'role' => 'manager',
             'pawnshop_id' => $this->pawnshop->id,
             'start_work' => '2026-09-01',
-            'password' => 'secret-pass-1',
+            'password' => 'Secret#Pass2026',
         ], $overrides);
     }
 
@@ -122,7 +122,7 @@ class UserManagementTest extends TestCase
         $user = User::findOrFail($response->json('user.id'));
         $this->assertSame('manager', $user->role);
         $this->assertTrue($user->hasRole('manager'));
-        $this->assertTrue(Hash::check('secret-pass-1', $user->password));
+        $this->assertTrue(Hash::check('Secret#Pass2026', $user->password));
     }
 
     public function test_create_validates_fields(): void
@@ -241,9 +241,9 @@ class UserManagementTest extends TestCase
         $admin = $this->makeUser('admin');
         $target = $this->makeUser('manager');
 
-        $this->putJson("/api/admin/users/{$target->id}/password", ['password' => 'brand-new-pass'], $this->headers($admin))
+        $this->putJson("/api/admin/users/{$target->id}/password", ['password' => 'Brand#NewPass2026'], $this->headers($admin))
             ->assertOk();
 
-        $this->assertTrue(Hash::check('brand-new-pass', $target->fresh()->password));
+        $this->assertTrue(Hash::check('Brand#NewPass2026', $target->fresh()->password));
     }
 }

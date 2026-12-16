@@ -13,7 +13,7 @@ class LoginController extends Controller
     /** CU6: failed logins for one email from one IP before a lockout. */
     private const MAX_FAILED_PER_ACCOUNT = 5;
 
-    /** CU6: login attempts (any email) from one IP. */
+    /** CU6: failed logins (any email) from one IP before a lockout. */
     private const MAX_ATTEMPTS_PER_IP = 20;
 
     /** CU6: lockout length, in seconds, for both limits. */
@@ -23,7 +23,9 @@ class LoginController extends Controller
     {
         // CU6: the only limit was throttle:api (60 a minute per IP), so passwords
         // could be guessed. Lock one email+IP after 5 failures, and one IP after
-        // 20 attempts with any email; a successful login clears the email+IP count.
+        // 20 failures with any email; a successful login clears the email+IP count.
+        // C15-1: only failures count toward the IP limit. Counting every login locked a
+        // branch (all cashiers behind one IP) out after 20 good logins at shift start.
         $email = $request->input('email');
         $accountKey = 'login:account:' . Str::lower(trim(is_string($email) ? $email : '')) . '|' . $request->ip();
         $ipKey = 'login:ip:' . $request->ip();
@@ -39,8 +41,6 @@ class LoginController extends Controller
                 ], 429)->header('Retry-After', $seconds);
             }
         }
-        RateLimiter::hit($ipKey, self::DECAY_SECONDS);
-
         $credentials = $request->only('email', 'password');
         $rememberMe = $request->input('remember_me', false);
 
@@ -54,6 +54,7 @@ class LoginController extends Controller
 
         if (!$token) {
             RateLimiter::hit($accountKey, self::DECAY_SECONDS);
+            RateLimiter::hit($ipKey, self::DECAY_SECONDS);
 
             return response()->json(['error' => 'Unauthorized'], 401);
         }

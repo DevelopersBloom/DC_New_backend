@@ -63,7 +63,7 @@ class LoanApplicationTwoStageFlowTest extends TestCase
             'estimated_amount'   => 520000,
             'provided_amount'    => 750000,
             'deadline'           => 12,
-            'interest_rate'      => 24,
+            'interest_rate'      => 0.24, // %/day: 24 %/day is now refused (A7)
             'penalty'            => 0.1,
             'lump_rate'          => 0,
             'payment_type'       => 'classic',

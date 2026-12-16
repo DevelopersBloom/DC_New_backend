@@ -76,38 +76,43 @@ class LoanNdmOrderTest extends TestCase
         return preg_replace('/\s+/u', ' ', strip_tags(str_replace('</w:p>', ' </w:p>', $xml)));
     }
 
-    public function test_attraction_gets_a_numbered_in_order_for_cash_and_bank(): void
+    /** An attraction of $amount on $date (NDM attach/repay are bank only since 2026-12-15, NDM4). */
+    private function attract(string $date, float $amount, array $over = []): void
+    {
+        $this->postJson('/api/admin/loan-ndm/attach', [
+            'document_journal_id' => $this->baseJournal->id, 'date' => $date,
+            'amount' => $amount, 'cash' => false, 'account_id' => 23,
+        ] + $over, $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+    }
+
+    public function test_attraction_gets_a_numbered_bank_in_order_even_when_cash_is_sent(): void
     {
         $before = $this->snapshotOldNdmDeals();
 
-        $this->postJson('/api/admin/loan-ndm/attach', [
-            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-20',
-            'amount' => 500000, 'cash' => true, 'account_id' => 23,
-        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+        // NDM4: a 'cash' choice is ignored; the posting rules book attractions to the bank.
+        $this->attract('2026-11-20', 500000, ['cash' => true]);
+        $this->attract('2026-11-21', 250000.5);
 
-        $this->postJson('/api/admin/loan-ndm/attach', [
-            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-21',
-            'amount' => 250000.5, 'cash' => false, 'account_id' => 23,
-        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+        $first = Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->firstOrFail();
+        $second = Order::where('num', 'T-IN-00414')->whereNotNull('num_series')->firstOrFail();
+        $this->assertFalse(Order::where('num', 'IN-00122')->whereNotNull('num_series')->exists());
 
-        $cash = Order::where('num', 'IN-00122')->whereNotNull('num_series')->firstOrFail();
-        $bank = Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->firstOrFail();
-
-        foreach ([[$cash, '2026-11-20', 500000, true], [$bank, '2026-11-21', 250000.5, false]] as [$order, $date, $amount, $isCash]) {
+        foreach ([[$first, '2026-11-20', 500000], [$second, '2026-11-21', 250000.5]] as [$order, $date, $amount]) {
             $this->assertSame('in', $order->type);
             $this->assertSame($date, (string) $order->date);
             $this->assertEquals($amount, (float) $order->amount);
             $this->assertSame(DocumentJournal::LOAN_ATTRACTION, $order->purpose);
             $this->assertSame($this->lender->id, (int) $order->client_id);
             $this->assertSame('Լենդեր ՍՊԸ', $order->receiver);
-            $this->assertSame($isCash, (bool) $order->cash);
+            $this->assertFalse((bool) $order->cash);
             $deal = Deal::where('order_id', $order->id)->firstOrFail();
+            $this->assertFalse((bool) $deal->cash);
             $this->assertEquals($amount, (float) $deal->amount);
             $this->assertSame($date, substr((string) $deal->date, 0, 10));
         }
 
-        $text = $this->docText($cash->id);
-        $this->assertStringContainsString('IN-00122', $text);
+        $text = $this->docText($first->id);
+        $this->assertStringContainsString('T-IN-00413', $text);
         $this->assertStringContainsString('20 ', $text);
         $this->assertStringContainsString('2026', $text);
         $this->assertStringContainsString('500.000', $text);
@@ -116,14 +121,17 @@ class LoanNdmOrderTest extends TestCase
         $this->assertStringContainsString(DocumentJournal::LOAN_ATTRACTION, $text);
         $this->assertStringNotContainsString('${', $text);
 
-        $this->assertStringContainsString('T-IN-00413', $this->docText($bank->id));
+        $this->assertStringContainsString('T-IN-00414', $this->docText($second->id));
 
         $this->assertSame($before, array_slice($this->snapshotOldNdmDeals(), 0, count($before)));
     }
 
-    public function test_repayment_gets_one_out_order_per_cash_movement(): void
+    public function test_repayment_gets_one_bank_out_order_per_money_movement(): void
     {
+        // NDM6: principal can only be repaid once it was received.
+        $this->attract('2026-11-20', 500000);
         $before = $this->snapshotOldNdmDeals();
+        $taxOrders = Order::where('purpose', 'Հարկի գանձում տոկոսի մարումից')->count();
 
         $this->postJson('/api/admin/loan-ndm/repay', [
             'document_journal_id' => $this->baseJournal->id, 'operation_date' => '2026-12-01',
@@ -132,9 +140,8 @@ class LoanNdmOrderTest extends TestCase
         ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertOk();
 
         $expected = [
-            'OUT-00029' => ['out', 10000, 'Տոկոսի մարում'],
-            'OUT-00030' => ['cost_out', 200000, 'Վարկի մարում'],
-            'OUT-00031' => ['out', 1000, 'Հարկի գանձում տոկոսի մարումից'],
+            'T-OUT-00444' => ['out', 10000, 'Տոկոսի մարում'],
+            'T-OUT-00445' => ['cost_out', 200000, 'Վարկի մարում'],
         ];
         foreach ($expected as $num => [$type, $amount, $purpose]) {
             $order = Order::where('num', $num)->whereNotNull('num_series')->firstOrFail();
@@ -143,7 +150,7 @@ class LoanNdmOrderTest extends TestCase
             $this->assertEquals($amount, (float) $order->amount);
             $this->assertSame($purpose, $order->purpose);
             $this->assertSame($this->lender->id, (int) $order->client_id);
-            $this->assertTrue((bool) $order->cash);
+            $this->assertFalse((bool) $order->cash, 'NDM4: repayments are by bank');
             $this->assertSame($order->id, (int) Deal::where('order_id', $order->id)->value('order_id'));
 
             $text = $this->docText($order->id);
@@ -155,25 +162,23 @@ class LoanNdmOrderTest extends TestCase
             $this->assertStringContainsString(number_format($amount, 0, '', '.'), $text);
             $this->assertStringNotContainsString('${', $text);
         }
+        // NDM5: the withheld tax moves no money: no order (and no deal) for it.
+        $this->assertSame($taxOrders, Order::where('purpose', 'Հարկի գանձում տոկոսի մարումից')->count());
 
-        // Bank repayment goes to T-OUT.
         $this->postJson('/api/admin/loan-ndm/repay', [
             'document_journal_id' => $this->baseJournal->id, 'operation_date' => '2026-12-02',
             'principal_amount' => 5000, 'cash' => false, 'account_id' => 23,
         ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertOk();
-        $this->assertSame('cost_out', Order::where('num', 'T-OUT-00444')->whereNotNull('num_series')->value('type'));
+        $this->assertSame('cost_out', Order::where('num', 'T-OUT-00446')->whereNotNull('num_series')->value('type'));
 
         $this->assertSame($before, array_slice($this->snapshotOldNdmDeals(), 0, count($before)));
     }
 
-    public function test_editing_an_attraction_syncs_journal_posting_deal_cashbox_and_order(): void
+    public function test_editing_an_attraction_syncs_journal_posting_deal_bank_box_and_order(): void
     {
-        $this->postJson('/api/admin/loan-ndm/attach', [
-            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-20',
-            'amount' => 500000, 'cash' => true, 'account_id' => 23, 'comment' => 'first',
-        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+        $this->attract('2026-11-20', 500000, ['cash' => true, 'comment' => 'first']);
 
-        $order = Order::where('num', 'IN-00122')->whereNotNull('num_series')->firstOrFail();
+        $order = Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->firstOrFail();
         $deal = Deal::where('order_id', $order->id)->firstOrFail();
         $row = DocumentJournal::where('deal_id', $deal->id)->firstOrFail();
         $accounts = $row->only(['debit_account_id', 'credit_account_id', 'debit_partner_id', 'credit_partner_id']);
@@ -182,9 +187,9 @@ class LoanNdmOrderTest extends TestCase
             ->where('transactionable_id', $this->baseJournal->id)->count();
         $this->assertSame(1, $txCount());
 
-        // The edit form opens as cash (the journal row now records it; the deal is the fallback).
+        // The edit form opens as bank: the 'cash' sent on attach was not kept (NDM4).
         $this->getJson('/api/admin/loan-ndm/attraction/' . $row->id, $this->h)
-            ->assertOk()->assertJsonPath('data.cash', true);
+            ->assertOk()->assertJsonPath('data.cash', false);
 
         $before = Pawnshop::find(1)->only(['cashbox', 'bank_cashbox']);
 
@@ -205,29 +210,16 @@ class LoanNdmOrderTest extends TestCase
         $this->assertSame('edited', $tx->comment);
         $this->assertEquals(600000, (float) $deal->amount);
         $this->assertSame('2026-11-22', substr((string) $deal->date, 0, 10));
-        $this->assertSame('IN-00122', $order->num);
-        $this->assertSame(122, (int) $order->num_seq, 'a date move onto the same slot keeps num_seq');
+        $this->assertFalse((bool) $deal->cash, 'an edit sent as cash stays bank (NDM4)');
+        $this->assertSame('T-IN-00413', $order->num);
+        $this->assertSame('T-IN', $order->num_series);
+        $this->assertSame(413, (int) $order->num_seq, 'a date move onto the same slot keeps num_seq');
+        $this->assertFalse((bool) $order->cash);
         $this->assertEquals(600000, (float) $order->amount);
         $this->assertSame('2026-11-22', (string) $order->date);
         $after = Pawnshop::find(1)->only(['cashbox', 'bank_cashbox']);
-        $this->assertEquals((float) $before['cashbox'] + 100000, (float) $after['cashbox']);
-        $this->assertEquals((float) $before['bank_cashbox'], (float) $after['bank_cashbox']);
-
-        // Cash → bank: the order moves to T-IN and the money moves between the two boxes.
-        $this->putJson('/api/admin/loan-ndm/attraction', [
-            'document_journal_id' => $row->id, 'date' => '2026-11-22',
-            'amount' => 600000, 'cash' => false, 'comment' => 'edited',
-        ], $this->h)->assertOk();
-
-        $order->refresh(); $deal->refresh();
-        $this->assertSame('T-IN-00413', $order->num);
-        $this->assertSame('T-IN', $order->num_series);
-        $this->assertFalse((bool) $order->cash);
-        $this->assertFalse((bool) $deal->cash);
-        $final = Pawnshop::find(1)->only(['cashbox', 'bank_cashbox']);
-        $this->assertEquals((float) $before['cashbox'] - 500000, (float) $final['cashbox']);
-        $this->assertEquals((float) $before['bank_cashbox'] + 600000, (float) $final['bank_cashbox']);
-        $this->assertSame(1, $txCount());
+        $this->assertEquals((float) $before['bank_cashbox'] + 100000, (float) $after['bank_cashbox']);
+        $this->assertEquals((float) $before['cashbox'], (float) $after['cashbox']);
 
         // The base journal itself is not an attraction and cannot be edited as one.
         $this->putJson('/api/admin/loan-ndm/attraction', [
@@ -237,53 +229,48 @@ class LoanNdmOrderTest extends TestCase
         $this->assertEquals(1000000, (float) $this->baseJournal->fresh()->amount_amd);
     }
 
-    public function test_deleting_an_attraction_takes_the_cash_back_and_drops_the_order_restore_undoes_it(): void
+    public function test_deleting_an_attraction_takes_the_money_back_and_drops_the_order_restore_undoes_it(): void
     {
         $start = Pawnshop::find(1)->only(['cashbox', 'bank_cashbox']);
 
-        $this->postJson('/api/admin/loan-ndm/attach', [
-            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-20',
-            'amount' => 500000, 'cash' => true, 'account_id' => 23,
-        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
-        $this->postJson('/api/admin/loan-ndm/attach', [
-            'document_journal_id' => $this->baseJournal->id, 'date' => '2026-11-21',
-            'amount' => 70000, 'cash' => false, 'account_id' => 23,
-        ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+        $this->attract('2026-11-20', 500000, ['cash' => true]);
+        $this->attract('2026-11-21', 70000);
 
-        $cashOrder = Order::where('num', 'IN-00122')->whereNotNull('num_series')->firstOrFail();
-        $bankOrder = Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->firstOrFail();
-        $cashDeal = Deal::where('order_id', $cashOrder->id)->firstOrFail();
-        $bankDeal = Deal::where('order_id', $bankOrder->id)->firstOrFail();
-        $cashRow = DocumentJournal::where('deal_id', $cashDeal->id)->firstOrFail();
-        $bankRow = DocumentJournal::where('deal_id', $bankDeal->id)->firstOrFail();
+        $firstOrder = Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->firstOrFail();
+        $secondOrder = Order::where('num', 'T-IN-00414')->whereNotNull('num_series')->firstOrFail();
+        $firstDeal = Deal::where('order_id', $firstOrder->id)->firstOrFail();
+        $secondDeal = Deal::where('order_id', $secondOrder->id)->firstOrFail();
+        $firstRow = DocumentJournal::where('deal_id', $firstDeal->id)->firstOrFail();
+        $secondRow = DocumentJournal::where('deal_id', $secondDeal->id)->firstOrFail();
 
         $box = fn () => array_map('floatval', Pawnshop::find(1)->only(['cashbox', 'bank_cashbox']));
-        $this->assertEquals([(float) $start['cashbox'] + 500000, (float) $start['bank_cashbox'] + 70000], array_values($box()));
+        $this->assertEquals([(float) $start['cashbox'], (float) $start['bank_cashbox'] + 570000], array_values($box()));
 
-        $this->deleteJson('/api/admin/journal/' . $bankRow->id, [], $this->h)->assertOk();
-        $this->assertSoftDeleted('orders', ['id' => $bankOrder->id]);
-        $this->assertSoftDeleted('deals', ['id' => $bankDeal->id]);
-        $this->assertNotSoftDeleted('orders', ['id' => $cashOrder->id]);
-        $this->assertEquals([(float) $start['cashbox'] + 500000, (float) $start['bank_cashbox']], array_values($box()));
+        $this->deleteJson('/api/admin/journal/' . $secondRow->id, [], $this->h)->assertOk();
+        $this->assertSoftDeleted('orders', ['id' => $secondOrder->id]);
+        $this->assertSoftDeleted('deals', ['id' => $secondDeal->id]);
+        $this->assertNotSoftDeleted('orders', ['id' => $firstOrder->id]);
+        $this->assertEquals([(float) $start['cashbox'], (float) $start['bank_cashbox'] + 500000], array_values($box()));
 
-        $this->deleteJson('/api/admin/journal/' . $cashRow->id, [], $this->h)->assertOk();
-        $this->assertSoftDeleted('orders', ['id' => $cashOrder->id]);
+        $this->deleteJson('/api/admin/journal/' . $firstRow->id, [], $this->h)->assertOk();
+        $this->assertSoftDeleted('orders', ['id' => $firstOrder->id]);
         $this->assertEquals([(float) $start['cashbox'], (float) $start['bank_cashbox']], array_values($box()));
 
-        $this->postJson('/api/admin/documents-journal/' . $cashRow->id . '/restore', [], $this->h)->assertOk();
-        $this->assertNotSoftDeleted('orders', ['id' => $cashOrder->id]);
-        $this->assertNotSoftDeleted('deals', ['id' => $cashDeal->id]);
-        $this->assertEquals([(float) $start['cashbox'] + 500000, (float) $start['bank_cashbox']], array_values($box()));
-        $this->assertSame('IN-00122', $cashOrder->fresh()->num);
+        $this->postJson('/api/admin/documents-journal/' . $firstRow->id . '/restore', [], $this->h)->assertOk();
+        $this->assertNotSoftDeleted('orders', ['id' => $firstOrder->id]);
+        $this->assertNotSoftDeleted('deals', ['id' => $firstDeal->id]);
+        $this->assertEquals([(float) $start['cashbox'], (float) $start['bank_cashbox'] + 500000], array_values($box()));
+        $this->assertSame('T-IN-00413', $firstOrder->fresh()->num);
 
         // Restoring twice must not add the money twice.
-        $this->postJson('/api/admin/documents-journal/' . $cashRow->id . '/restore', [], $this->h);
-        $this->assertEquals([(float) $start['cashbox'] + 500000, (float) $start['bank_cashbox']], array_values($box()));
+        $this->postJson('/api/admin/documents-journal/' . $firstRow->id . '/restore', [], $this->h);
+        $this->assertEquals([(float) $start['cashbox'], (float) $start['bank_cashbox'] + 500000], array_values($box()));
     }
 
     public function test_deleting_a_repayment_row_puts_its_money_back_and_restore_takes_it_again(): void
     {
         $box = fn () => array_values(array_map('floatval', Pawnshop::find(1)->only(['cashbox', 'bank_cashbox'])));
+        $this->attract('2026-11-20', 500000);
         [$cash0, $bank0] = $box();
 
         $this->postJson('/api/admin/loan-ndm/repay', [
@@ -295,7 +282,8 @@ class LoanNdmOrderTest extends TestCase
             'document_journal_id' => $this->baseJournal->id, 'operation_date' => '2026-12-02',
             'principal_amount' => 5000, 'cash' => false, 'account_id' => 23,
         ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertOk();
-        $this->assertEquals([$cash0 - 211000, $bank0 - 5000], $box());
+        // Bank only (NDM4); the 1,000 tax is withheld, not paid out (NDM5).
+        $this->assertEquals([$cash0, $bank0 - 215000], $box());
 
         $rowFor = function (string $num) {
             $order = Order::where('num', $num)->whereNotNull('num_series')->firstOrFail();
@@ -303,41 +291,38 @@ class LoanNdmOrderTest extends TestCase
 
             return [$order, $deal, DocumentJournal::where('deal_id', $deal->id)->firstOrFail()];
         };
-        [$interestOrder, $interestDeal, $interestRow] = $rowFor('OUT-00029');
-        [$principalOrder] = $rowFor('OUT-00030');
-        [$bankOrder, $bankDeal, $bankRow] = $rowFor('T-OUT-00444');
+        [$interestOrder, $interestDeal, $interestRow] = $rowFor('T-OUT-00444');
+        [$principalOrder] = $rowFor('T-OUT-00445');
+        [$lastOrder, $lastDeal, $lastRow] = $rowFor('T-OUT-00446');
 
         $this->deleteJson('/api/admin/journal/' . $interestRow->id, [], $this->h)->assertOk();
         $this->assertSoftDeleted('orders', ['id' => $interestOrder->id]);
         $this->assertSoftDeleted('deals', ['id' => $interestDeal->id]);
         $this->assertNotSoftDeleted('orders', ['id' => $principalOrder->id]);
-        $this->assertEquals([$cash0 - 201000, $bank0 - 5000], $box());
+        $this->assertEquals([$cash0, $bank0 - 205000], $box());
 
-        $this->deleteJson('/api/admin/journal/' . $bankRow->id, [], $this->h)->assertOk();
-        $this->assertSoftDeleted('orders', ['id' => $bankOrder->id]);
-        $this->assertEquals([$cash0 - 201000, $bank0], $box());
+        $this->deleteJson('/api/admin/journal/' . $lastRow->id, [], $this->h)->assertOk();
+        $this->assertSoftDeleted('orders', ['id' => $lastOrder->id]);
+        $this->assertEquals([$cash0, $bank0 - 200000], $box());
 
         $this->postJson('/api/admin/documents-journal/' . $interestRow->id . '/restore', [], $this->h)->assertOk();
         $this->assertNotSoftDeleted('orders', ['id' => $interestOrder->id]);
         $this->assertNotSoftDeleted('deals', ['id' => $interestDeal->id]);
-        $this->assertSame('OUT-00029', $interestOrder->fresh()->num);
-        $this->assertEquals([$cash0 - 211000, $bank0], $box());
+        $this->assertSame('T-OUT-00444', $interestOrder->fresh()->num);
+        $this->assertEquals([$cash0, $bank0 - 210000], $box());
 
         $this->postJson('/api/admin/documents-journal/' . $interestRow->id . '/restore', [], $this->h);
-        $this->assertEquals([$cash0 - 211000, $bank0], $box());
+        $this->assertEquals([$cash0, $bank0 - 210000], $box());
     }
 
     public function test_a_backdated_ndm_order_takes_its_place_in_date_order(): void
     {
         foreach (['2026-11-21' => 300000, '2026-11-20' => 200000] as $date => $amount) {
-            $this->postJson('/api/admin/loan-ndm/attach', [
-                'document_journal_id' => $this->baseJournal->id, 'date' => $date,
-                'amount' => $amount, 'cash' => true, 'account_id' => 23,
-            ], $this->h + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+            $this->attract($date, $amount, ['cash' => true]);
         }
 
-        $this->assertSame('2026-11-20', (string) Order::where('num', 'IN-00122')->whereNotNull('num_series')->value('date'));
-        $this->assertSame('2026-11-21', (string) Order::where('num', 'IN-00123')->whereNotNull('num_series')->value('date'));
+        $this->assertSame('2026-11-20', (string) Order::where('num', 'T-IN-00413')->whereNotNull('num_series')->value('date'));
+        $this->assertSame('2026-11-21', (string) Order::where('num', 'T-IN-00414')->whereNotNull('num_series')->value('date'));
     }
 
     /** An NDM deal from before NDM orders: no order; its journal row linked or not. */
