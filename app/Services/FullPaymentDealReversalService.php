@@ -73,6 +73,7 @@ class FullPaymentDealReversalService
         }
 
         $this->deleteContractAmountHistories($deal);
+        $this->deletePenaltyPayments($deal);
         $this->deleteDealActions($deal);
         $this->collectWarnings($deal, $contract);
 
@@ -375,6 +376,31 @@ class FullPaymentDealReversalService
         ])->all());
 
         ContractAmountHistory::where('deal_id', $deal->id)->delete();
+    }
+
+    /**
+     * DE-5: the payoff pays the penalty first through its own payments row
+     * (type penalty, completed), linked to the deal only by a DealAction. Left in
+     * place, countPenalty() treats the penalty as settled although the money went
+     * back. Must run before deleteDealActions(), which drops that link.
+     */
+    private function deletePenaltyPayments(Deal $deal): void
+    {
+        $ids = DealAction::where('deal_id', $deal->id)
+            ->where('type', 'penalty')
+            ->where('actionable_type', Payment::class)
+            ->pluck('actionable_id');
+
+        $rows = Payment::withTrashed()->whereIn('id', $ids)->where('type', 'penalty')->get();
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $this->recordSection('payments', 'delete', $rows->map(fn ($p) => [
+            'id' => $p->id, 'type' => $p->type, 'amount' => (float) $p->amount, 'date' => (string) $p->date,
+        ])->all());
+
+        Payment::withTrashed()->whereIn('id', $rows->pluck('id'))->forceDelete();
     }
 
     private function deleteDealActions(Deal $deal): void

@@ -99,6 +99,7 @@ return [
             'create_contract',
             'update_contract',
             'regenerate_contract_schedule',
+            'bulk_update_contract_payments',
             'calculate_contract_interest',
             'confirm_calculated_interest',
             'export_contracts',

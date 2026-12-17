@@ -625,6 +625,12 @@ class AdminControllerNew extends Controller
     }
 
 
+    /** DE-3: fields of a payment deal the Deals page may not change (see updateDeals()). */
+    private const PAYMENT_DEAL_LOCKED_FIELDS = [
+        'amount', 'interest_amount', 'penalty', 'principal_amount',
+        'prepayment_principal', 'prepayment_interest', 'cash',
+    ];
+
     public function updateDeals(
         Request $request,
         DealsTableOnlyUpdateService $dealsTableOnlyUpdate,
@@ -671,9 +677,35 @@ class AdminControllerNew extends Controller
         // schedules and interest), and its order follows it. Every other deal
         // (expense, top-up, NDM, disbursement…) carries its order, history, journal and
         // transactions along, and its new date follows the payment-date rules.
-        foreach ($validated['deals'] as $dealData) {
+        foreach ($validated['deals'] as $i => $dealData) {
             $deal = $dealsById[$dealData['id']];
             if (DealUpdateService::isPaymentDeal($deal)) {
+                // DE-3: only the deals row and its order would change, while the payment
+                // entries, journal, transactions and cash box stay on the posted amounts
+                // (and a later delete reverses the edited amount). Money and cash flag of a
+                // payment are therefore read-only here; correct a payment by deleting it
+                // and paying again. Fields sent unchanged (or null) are accepted.
+                foreach (self::PAYMENT_DEAL_LOCKED_FIELDS as $field) {
+                    if (!array_key_exists($field, $dealData)) {
+                        continue;
+                    }
+                    if ($dealData[$field] === null) {
+                        unset($validated['deals'][$i][$field]); // was written as 0
+                        continue;
+                    }
+                    $changed = $field === 'cash'
+                        ? (bool) $dealData[$field] !== (bool) $deal->cash
+                        : abs((float) $dealData[$field] - (float) ($deal->{$field} ?? 0)) >= 0.005;
+                    if ($changed) {
+                        return response()->json([
+                            'success'    => false,
+                            'error_code' => 'PAYMENT_DEAL_AMOUNT_LOCKED',
+                            'message'    => 'Վճարման գործարքի գումարները և վճարման եղանակը հնարավոր չէ խմբագրել։ Ջնջեք վճարումը և կատարեք նորից։',
+                            'deal_id'    => (int) $deal->id,
+                            'field'      => $field,
+                        ], 422);
+                    }
+                }
                 continue;
             }
             if (substr((string) $deal->date, 0, 10) !== $dealData['date']
@@ -969,6 +1001,13 @@ class AdminControllerNew extends Controller
             return response()->json(['message' => 'You cannot delete this deal.'], 403);
         }
 
+        // DE-6: a recount partial points at the schedule row it created (deals.payment_id),
+        // so the forceDelete of the new rows below failed on deals_payment_id_foreign (500).
+        // Same as FullPaymentDealReversalService: drop the link first; the deal goes below.
+        if ($deal->is_recount && $deal->payment_id) {
+            $deal->update(['payment_id' => null]);
+        }
+
         foreach ($dealActions as $dealAction) {
             $history = $dealAction->history;
             if ($deal->is_recount && isset($history['deleted_payment_ids'])) {
@@ -1048,12 +1087,16 @@ class AdminControllerNew extends Controller
 //                        'mother' => $item['old_mother'] ?? 0
                     ])
                 ),
+                // DE-6: left / provided_amount come back when the deal's PAY_MOTHER_AMOUNT
+                // journal row is cascade-deleted (DocumentJournal::syncContractProvidedAmount-
+                // OnMotherPaymentDelete), as in RegularPaymentDealReversalService. Restoring
+                // them here too counted the principal twice after a recount partial
+                // (100,000 → 86,725 → 113,275); the plain partial only came out right because
+                // its history holds the already reduced values.
                 'contract_changes' => Contract::where('id', $historyItem['contract_id'])
                     ->update([
-                        'left' => $historyItem['old_left'],
                         'collected' => $historyItem['old_collected'],
                         'status' => 'initial',
-                        'provided_amount' => $historyItem['old_provided'],
                         'closed_at' => null,
                     ]),
                 'mother_amount' => Payment::where('id', $historyItem['payment_id'])

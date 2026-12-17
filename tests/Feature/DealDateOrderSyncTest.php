@@ -231,39 +231,54 @@ class DealDateOrderSyncTest extends TestCase
     {
         [$deal, $order] = $this->paymentDeal(5000, 5000);
 
-        $this->editDeal($deal, ['date' => $this->day(5), 'amount' => 6200])->assertOk()
+        // The amount is sent unchanged, as the Deals page does; only the date moves.
+        $this->editDeal($deal, ['date' => $this->day(5), 'amount' => 5000])->assertOk()
             ->assertJson(['synced_deal_ids' => [], 'order_not_synced_deal_ids' => []]);
 
         $deal->refresh();
         $order->refresh();
         $this->assertSame($this->day(5), substr((string) $deal->date, 0, 10));
         $this->assertSame($this->day(5), substr((string) $order->date, 0, 10));
-        $this->assertEquals(6200, (float) $order->amount);
-        $this->assertSame(1000.0, (float) $deal->interest_amount, 'the payment split is left as sent');
+        $this->assertEquals(5000, (float) $order->amount);
+        $this->assertSame(1000.0, (float) $deal->interest_amount, 'the payment split is unchanged');
     }
 
-    public function test_payment_deal_cash_to_bank_moves_the_order_to_the_bank_series(): void
+    /** DE-3: the money of a payment deal is posted elsewhere too, so it is read-only here. */
+    public function test_payment_deal_amount_edit_is_refused_and_changes_nothing(): void
     {
         [$deal, $order] = $this->paymentDeal(5000, 5000);
 
-        $this->editDeal($deal, ['cash' => false])->assertOk();
+        $this->editDeal($deal, ['date' => $this->day(5), 'amount' => 6200])->assertStatus(422)
+            ->assertJson(['error_code' => 'PAYMENT_DEAL_AMOUNT_LOCKED', 'field' => 'amount']);
 
-        $order->refresh();
-        $this->assertFalse((bool) $order->cash);
-        $this->assertSame('T-IN', $order->num_series);
-        $this->assertStringStartsWith('T-IN-', $order->num);
-        $this->assertStringStartsWith('Ա', (string) $order->order, 'the old-style number moves to the bank counter too');
-        $this->assertStringContainsString($order->num, $this->docText($order->id));
+        $this->assertEquals(5000, (float) $deal->fresh()->amount);
+        $this->assertEquals(5000, (float) $order->fresh()->amount);
+        $this->assertNotSame($this->day(5), substr((string) $deal->fresh()->date, 0, 10));
     }
 
-    public function test_full_payment_order_keeps_its_difference_from_the_deal(): void
+    public function test_payment_deal_cash_to_bank_is_refused(): void
+    {
+        [$deal, $order] = $this->paymentDeal(5000, 5000);
+        $numBefore = $order->num;
+
+        $this->editDeal($deal, ['cash' => false])->assertStatus(422)
+            ->assertJson(['error_code' => 'PAYMENT_DEAL_AMOUNT_LOCKED', 'field' => 'cash']);
+
+        $order->refresh();
+        $this->assertTrue((bool) $order->cash);
+        $this->assertSame($numBefore, $order->num);
+        $this->assertTrue((bool) $deal->fresh()->cash);
+    }
+
+    public function test_full_payment_amount_edit_is_refused(): void
     {
         // A full payment order printed 1 dram under its deal (rounding / one-time fee refund).
         [$deal, $order] = $this->paymentDeal(63253, 63252, true, 'full_payment');
 
-        $this->editDeal($deal, ['amount' => 63300])->assertOk();
+        $this->editDeal($deal, ['amount' => 63300])->assertStatus(422);
 
-        $this->assertEquals(63299, (float) $order->fresh()->amount);
+        $this->assertEquals(63253, (float) $deal->fresh()->amount);
+        $this->assertEquals(63252, (float) $order->fresh()->amount);
     }
 
     public function test_an_order_shared_by_two_deals_is_left_alone_and_reported(): void
