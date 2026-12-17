@@ -106,7 +106,21 @@ class OrderNumberingTest extends TestCase
 
     public function test_contract_opening_numbers_only_the_orders_it_creates(): void
     {
-        $contract = Contract::query()->firstOrFail();
+        // C16-3: its own contract, so the test passes on an empty, freshly migrated database.
+        $client = \App\Models\Client::create(['type' => 'individual', 'name' => 'Order', 'surname' => 'Numbering']);
+        $contract = Contract::create([
+            'client_id'        => $client->id,
+            'estimated_amount' => 150000,
+            'provided_amount'  => 100000,
+            'interest_rate'    => 0.15,
+            'penalty'          => 0.1,
+            'lump_rate'        => 0,
+            'payment_type'     => 'amortized',
+            'deadline'         => now()->addMonths(3)->toDateString(),
+            'date'             => now()->toDateString(),
+            'pawnshop_id'      => 1,
+            'status'           => 'initial',
+        ]);
         $opener = new class {
             use ContractTrait;
 

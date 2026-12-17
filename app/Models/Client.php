@@ -89,6 +89,17 @@ class Client extends Model
         'email_verified_at'    => 'datetime',
     ];
 
+    /**
+     * C16-2: every client endpoint (show, list, search) carries the same
+     * email_verified flag next to email_verified_at.
+     */
+    protected $appends = ['email_verified'];
+
+    public function getEmailVerifiedAttribute(): bool
+    {
+        return ($this->attributes['email_verified_at'] ?? null) !== null;
+    }
+
 
     protected static function boot()
     {
@@ -103,6 +114,28 @@ class Client extends Model
                     $client->email_verified_at = null;
                 }
             }
+        });
+        // C16-1(b) (owner decision 2026-12-17): removing or changing an e-mail is
+        // allowed but logged, since a client with no e-mail is paid out without a
+        // code. Logs/filter: action client_email_removed / client_email_changed.
+        static::updated(function (Client $client) {
+            $old = trim((string) $client->getOriginal('email'));
+            $new = trim((string) $client->email);
+            if (strtolower($old) === strtolower($new)) {
+                return;
+            }
+            $wasVerified = $client->getOriginal('email_verified_at') !== null;
+            $description = $new === ''
+                ? "Client #{$client->id}: e-mail removed (was {$old}, " . ($wasVerified ? 'verified' : 'not verified') . ')'
+                : "Client #{$client->id}: e-mail changed from " . ($old === '' ? '(none)' : $old) . " to {$new}"
+                    . ($old === '' ? '' : ' (' . ($wasVerified ? 'was verified' : 'was not verified') . ')');
+
+            app(\App\Services\ActivityService::class)->log(
+                $new === '' ? 'client_email_removed' : 'client_email_changed',
+                $description,
+                self::class,
+                $client->id
+            );
         });
         static::created(function ($client) {
             $pawnshopId = auth()->user()->pawnshop_id ?? 1;
