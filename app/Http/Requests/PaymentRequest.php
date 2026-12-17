@@ -38,15 +38,16 @@ class PaymentRequest extends FormRequest
             'payer.surname' => 'nullable|string',
             'payer.phone'   => 'nullable|string',
             'cash'              => 'required|boolean',
-            // C7 (owner Q7): only these two are used; interest/principal behaved as early_split.
-            'payment_mechanism' => 'nullable|in:prepayment,early_split',
+            // Restored 2026-12-17: the frontend still sends principal / interest ("Մասնակի
+            // մարում"). PaymentService treats every value but prepayment as early_split.
+            'payment_mechanism' => 'nullable|in:early_split,prepayment,interest,principal',
         ];
     }
 
     public function messages(): array
     {
         return [
-            'payment_mechanism.in' => 'The payment mechanism must be prepayment or early_split.',
+            'payment_mechanism.in' => 'The payment mechanism must be early_split, prepayment, interest or principal.',
         ];
     }
 }

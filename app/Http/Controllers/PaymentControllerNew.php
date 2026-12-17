@@ -521,12 +521,12 @@ class PaymentControllerNew extends Controller
             'contract_id'       => 'required|exists:contracts,id',
             'amount'            => 'required|numeric|min:0.01',
             'date'              => 'nullable|date',
-            // C7 (owner Q7): the same two values as make-payment.
-            'payment_mechanism' => 'nullable|in:prepayment,early_split',
+            // The same values as make-payment (restored 2026-12-17).
+            'payment_mechanism' => 'nullable|in:early_split,prepayment,interest,principal',
             'payment_ids'       => 'nullable|array',
             'payment_ids.*'     => 'integer|exists:payments,id',
         ], [
-            'payment_mechanism.in' => 'The payment mechanism must be prepayment or early_split.',
+            'payment_mechanism.in' => 'The payment mechanism must be early_split, prepayment, interest or principal.',
         ]);
 
         $contract = Contract::findOrFail($request->contract_id);
