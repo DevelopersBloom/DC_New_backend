@@ -706,6 +706,9 @@ class AdminControllerNew extends Controller
                         ], 422);
                     }
                 }
+                if ($blocked = $this->paymentDealDateRefusal($deal, $dealData['date'], $postingDatePolicy)) {
+                    return $blocked;
+                }
                 continue;
             }
             if (substr((string) $deal->date, 0, 10) !== $dealData['date']
@@ -722,9 +725,14 @@ class AdminControllerNew extends Controller
                 if (DealUpdateService::isPaymentDeal($deal)) {
                     // The payment itself stays a deals-table edit; its order follows it.
                     $oldAmount = (float) ($deal->amount ?? 0);
+                    $oldDate = substr((string) $deal->date, 0, 10);
                     $dealsTableOnlyUpdate->updateOne($dealData);
                     if (!$dealUpdateService->syncPaymentDealOrder($deal->fresh(), $oldAmount)) {
                         $orderLeftAlone[] = (int) $deal->id;
+                    }
+                    // DE-4: journal, transactions, entries and history follow the new date.
+                    if ($oldDate !== $dealData['date']) {
+                        $dealUpdateService->movePaymentDealDate($deal->fresh(), $dealData['date']);
                     }
                     continue;
                 }
@@ -743,6 +751,61 @@ class AdminControllerNew extends Controller
             // Deals whose order other deals share too: the order was not changed.
             'order_not_synced_deal_ids' => $orderLeftAlone,
         ]);
+    }
+
+    /**
+     * DE-4: a payment deal's new date follows the payment-date rules (not in the
+     * future, not in a closed period, not moved out of one), is not before the
+     * contract was opened, and does not change its order among the contract's other
+     * payments (each payment's interest and penalty were counted from the one before).
+     */
+    private function paymentDealDateRefusal(Deal $deal, string $newDate, PostingDatePolicy $postingDatePolicy): ?JsonResponse
+    {
+        $oldDate = substr((string) $deal->date, 0, 10);
+        if ($oldDate === $newDate) {
+            return null;
+        }
+
+        if ($blocked = $postingDatePolicy->validatePaymentDate($newDate)) {
+            return $blocked;
+        }
+        if (\App\Models\AccountingPeriod::isClosed($oldDate)) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'PERIOD_CLOSED',
+                'message'    => 'The accounting period of this payment is closed.',
+            ], 422);
+        }
+
+        $contract = $deal->contract_id ? Contract::find($deal->contract_id) : null;
+        if (!$contract) {
+            return null;
+        }
+
+        $contractDate = substr((string) ($contract->date ?? ''), 0, 10);
+        if ($contractDate !== '' && $newDate < $contractDate) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'DATE_BEFORE_CONTRACT',
+                'message'    => "Վճարման ամսաթիվը չի կարող լինել պայմանագրի ամսաթվից ({$contractDate}) առաջ։",
+            ], 422);
+        }
+
+        [$from, $to] = $oldDate < $newDate ? [$oldDate, $newDate] : [$newDate, $oldDate];
+        $crossed = Deal::where('contract_id', $contract->id)
+            ->where('id', '!=', $deal->id)
+            ->whereIn('filter_type', ['payment', 'partial_payment', 'full_payment'])
+            ->whereRaw('DATE(date) > ? AND DATE(date) < ?', [$from, $to])
+            ->exists();
+        if ($crossed) {
+            return response()->json([
+                'success'    => false,
+                'error_code' => 'PAYMENT_ORDER_CHANGED',
+                'message'    => 'Վճարումը չի կարող տեղափոխվել պայմանագրի մեկ այլ վճարումից այն կողմ։',
+            ], 422);
+        }
+
+        return null;
     }
 
     private function updateDealsWithScopes(
@@ -830,6 +893,20 @@ class AdminControllerNew extends Controller
 
                 if ($deal->filter_type === 'partial_payment') {
                     return $this->handlePartialPaymentDeal($deal, $fullPaymentDealReversalService);
+                }
+
+                // DE-8: a disbursement (and its one-time fee) is reversed, not just hidden.
+                if ($deal->filter_type === 'contract') {
+                    $result = app(\App\Services\DisbursementDealReversalService::class)->reverse($deal);
+                    if ($result['refused']) {
+                        // Refused before anything was written.
+                        return response()->json($result['refused'], 422);
+                    }
+
+                    return response()->json([
+                        'message' => 'Disbursement reverted successfully',
+                        'summary' => $result['summary'],
+                    ], 200);
                 }
 
                 $deal->delete();
@@ -1027,6 +1104,18 @@ class AdminControllerNew extends Controller
             $dealAction->delete();
 
         }
+
+        // DE-7: last, so the open rows end up exactly as before the payment (the
+        // per-row history above holds 2-decimal values; rows are stored to 10 places).
+        // Partials paid before the snapshot existed have none and keep the restore above.
+        $snapshot = $dealActions->firstWhere('type', DealAction::SCHEDULE_SNAPSHOT);
+        foreach (($snapshot->history['rows'] ?? []) as $row) {
+            Payment::where('id', (int) $row['id'])->update(array_intersect_key(
+                $row,
+                array_flip(DealAction::SCHEDULE_SNAPSHOT_COLUMNS)
+            ));
+        }
+
         ContractAmountHistory::where('deal_id', $deal->id)->delete();
 
         // C10-2: the rest of what the regular-payment reversal undoes. The entries

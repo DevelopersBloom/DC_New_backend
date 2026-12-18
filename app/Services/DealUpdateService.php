@@ -245,6 +245,41 @@ class DealUpdateService
     );
   }
 
+  /**
+   * DE-4 (owner decision 2026-12-18): a payment deal's new date carries over to what
+   * the payment posted: its journal lines and their transactions, payment entries,
+   * history, contract amount history, deal actions and the payments rows the payment
+   * itself created (penalty / partial / full). Schedule rows (type regular) keep their
+   * due dates, and amounts (interest, penalty) are not recalculated for the new date.
+   */
+  public function movePaymentDealDate(Deal $deal, string $date): void
+  {
+    $journalIds = DocumentJournal::where('deal_id', $deal->id)->pluck('id');
+    DocumentJournal::whereIn('id', $journalIds)->update(['date' => $date]);
+    Transaction::where('transactionable_type', DocumentJournal::class)
+      ->whereIn('transactionable_id', $journalIds)
+      ->update(['date' => $date]);
+
+    \App\Models\PaymentEntry::where('deal_id', $deal->id)->update(['date' => $date]);
+    ContractAmountHistory::where('deal_id', $deal->id)->update(['date' => $date]);
+    if ($deal->history_id) {
+      History::whereKey($deal->history_id)->update(['date' => $date]);
+    }
+
+    DealAction::where('deal_id', $deal->id)->update(['date' => $date]);
+    $ownRowIds = DealAction::where('deal_id', $deal->id)
+      ->where('actionable_type', Payment::class)
+      ->pluck('actionable_id');
+    Payment::withTrashed()->whereIn('id', $ownRowIds)
+      ->whereIn('type', ['penalty', 'partial', 'full'])
+      ->update(['date' => $date]);
+    if ($deal->payment_id) {
+      Payment::withTrashed()->whereKey($deal->payment_id)
+        ->whereIn('type', ['penalty', 'partial', 'full'])
+        ->update(['date' => $date]);
+    }
+  }
+
   private function moveOrder(Deal $deal, bool $cash, string $date, callable $amountFor): bool
   {
     if (!$deal->order_id) {

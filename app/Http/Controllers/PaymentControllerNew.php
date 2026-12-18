@@ -1082,6 +1082,11 @@ class PaymentControllerNew extends Controller
 
             $old = $this->calcPaidAmount($contract);
 
+            // DE-7: the open rows as they are before this payment, at full precision, so
+            // that deleting it (AdminControllerNew::handlePartialPaymentDeal) puts the
+            // schedule back exactly; the per-row history holds 2-decimal values.
+            $this->paymentService->recordScheduleSnapshot($contract, $deal->id, $date);
+
             // ===== Penalty first (Q4b) =====
             $penaltyResult = $this->paymentService->payPenaltyFirst(
                 $contract, $amount, $payer, $cash, $deal->id, $journal->id, $date, $lateAmounts

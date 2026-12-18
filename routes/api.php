@@ -318,8 +318,10 @@ Route::group(['middleware' => ['jwt.auth', 'jwt.fresh', 'password.changed']], fu
         Route::post('/make-partial-payment',[PaymentControllerNew::class,'payPartial'])->middleware(['can:make_partial_contract_payment', 'idempotent:contracts.make-partial-payment']);
         Route::post('/execute',[PaymentControllerNew::class,'executeItem'])->middleware('can:execute_contract_item');
         Route::post('/recalculate-schedule', [PaymentControllerNew::class, 'recalculateSchedule'])->middleware('can:calculate_contract_interest');
-        // DE-1: writes schedule rows directly, so admin-only.
-        Route::match('put', '/payments/bulk-update', [PaymentControllerNew::class, 'bulkUpdate'])->middleware('can:bulk_update_contract_payments');
+        // DE-2 (owner decision 2026-12-18): disabled. It wrote schedule rows directly
+        // (status completed with no money, any date or principal), bypassing payments,
+        // entries, journal and cash box. The permission from DE-1 stays for a re-enable.
+        // Route::match('put', '/payments/bulk-update', [PaymentControllerNew::class, 'bulkUpdate'])->middleware('can:bulk_update_contract_payments');
         Route::get('/history-detail/{id}',[ContractControllerNew::class,'getHistoryDetails'])->middleware('can:view_contract_history_details');
         Route::post('/pay-amount',[ContractControllerNew::class,'payContractAmount'])->middleware('can:pay_contract_amount');
         Route::post('/reprovide-amount/preview', [ContractControllerNew::class, 'previewReprovideAgreement'])->middleware('can:reprovide_contract_amount');

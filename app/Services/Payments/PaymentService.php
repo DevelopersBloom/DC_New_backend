@@ -1038,10 +1038,14 @@ class PaymentService
      * writes the deal's new date to every action's actionable, which for the deal is
      * the date it already has.
      */
-    private function recordScheduleSnapshot($contract, $deal_id, $date): void
+    public function recordScheduleSnapshot($contract, $deal_id, $date): void
     {
+        // DE-7: raw column values, not the model's decimal:2 casts: rows are stored
+        // to 10 places (23312.3449109830), and restoring the cast value moved
+        // remaining by 0.01 (102087.655… → 102087.65).
+        $columns = array_flip(DealAction::SCHEDULE_SNAPSHOT_COLUMNS);
         $rows = $this->openRegularRows($contract)->map(fn (Payment $p) => ['id' => $p->id]
-            + $p->only(DealAction::SCHEDULE_SNAPSHOT_COLUMNS))->values()->all();
+            + array_intersect_key($p->getAttributes(), $columns))->values()->all();
 
         DealAction::create([
             'deal_id'         => $deal_id,
