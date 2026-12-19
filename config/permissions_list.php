@@ -66,6 +66,9 @@ return [
             'view_v07_report',
             'view_v13_report',
             'view_v17_report',
+            'view_v09_report',
+            'view_v20_report',
+            'export_acra_report',
             'export_transactions_report',
         ],
         'loans_and_deals' => [
@@ -167,6 +170,7 @@ return [
             'view_partner_balances', 'export_partner_balances', 'view_document_journals', 'export_document_journals',
             'update_document_journal', 'delete_document_journal', 'restore_document_journal', 'force_delete_document_journal',
             'view_v01_report', 'view_v03_report', 'view_v05_report', 'view_v06_report', 'view_v07_report', 'view_v13_report', 'view_v17_report',
+            'view_v09_report', 'view_v20_report', 'export_acra_report',
             'export_transactions_report', 'search_account', 'view_children_accounts', 'view_contracts',
             'attach_loan_ndm', 'view_loan_attraction', 'update_loan_attraction', 'calculate_loan_interest',
             'post_loan_interest', 'repay_loan_interest', 'view_remaining_loan', 'view_loan_by_journal',
@@ -188,6 +192,7 @@ return [
             'view_cashbox_summary', 'download_order',
             'create_loan_application', 'view_loan_applications',
             'estimate_loan_application_collateral', 'convert_loan_application',
+            'export_acra_report',
         ],
     ],
 ];
